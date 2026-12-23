@@ -39,6 +39,15 @@ function startServer() {
         res.setHeader('content-type', 'application/octet-stream');
         res.setHeader('content-disposition', 'attachment; filename="test file.bin"');
         res.end(Buffer.alloc(64 * 1024, 7));
+      } else if (u.pathname === '/slow.bin') {
+        res.setHeader('content-type', 'application/octet-stream');
+        res.setHeader('content-length', String(40 * 16384));
+        res.setHeader('content-disposition', 'attachment; filename="slow.bin"');
+        let n = 0;
+        const iv = setInterval(() => {
+          if (res.destroyed || n++ >= 40) { clearInterval(iv); res.end(); return; }
+          res.write(Buffer.alloc(16384, 1));
+        }, 100);
       } else if (u.pathname === '/favicon.ico') {
         res.statusCode = 404;
         res.end();

@@ -124,6 +124,14 @@ async function runBench(out: string, startedAt: number): Promise<void> {
 }
 
 export function installTestHooks(startedAt: number): void {
+  // Development builds only: open tabs for crash-restore tests run in a child process.
+  const urls = process.env.TB_TEST_OPEN_URLS;
+  if (urls && !app.isPackaged) {
+    void waitFor(() => !!firstWindow(), 20_000).then(() => {
+      const w = firstWindow()!;
+      for (const u of urls.split(',')) w.openInNewTab(u, true);
+    });
+  }
   if (process.env.TB_TEST_HOOKS === '1' && !app.isPackaged) {
     (globalThis as Record<string, unknown>).__tb = {
       ctx, BrowserWindowCtl, openWindow, allTabs, snapshot, waitFor, tabsByWebContents, startedAt,
