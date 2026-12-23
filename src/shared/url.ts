@@ -215,3 +215,17 @@ export function prettyHost(url: string): string {
     return url;
   }
 }
+
+/** Schemes never handed to the OS, even if the user agrees: they can run code or open files. */
+const NEVER_EXTERNAL = new Set([
+  'file', 'smb', 'nfs', 'afp', 'ftp', 'jar', 'vbscript', 'javascript', 'data', 'blob', 'shell', 'ms-msdt',
+  'search-ms', 'search', 'ms-officecmd', 'ms-word', 'ms-excel', 'ms-powerpoint', 'ms-cxh', 'ms-cxh-full',
+  'ms-appinstaller', 'mk', 'its', 'ms-its', 'hcp', 'res', 'about', 'chrome', 'view-source', 'treebrower',
+  'x-apple-systempreferences', 'applescript', 'http', 'https',
+]);
+
+/** May this link be offered to another app (after the user confirms)? */
+export function isExternalAllowed(url: string): boolean {
+  const s = getScheme(url);
+  return !!s && !NEVER_EXTERNAL.has(s) && !BLOCKED_SCHEMES.has(s) && url.length < 4096;
+}

@@ -1,23 +1,10 @@
 // Security rules applied to every webContents: navigation guards, popups, external
 // protocols, certificates and client certificates.
 import { app, dialog, shell, type WebContents, type BaseWindow } from 'electron';
-import { getScheme, internalPageOf, isBlockedUrl } from '../shared/url.ts';
-import type { Tab } from './tab.ts';
-
-/** Schemes that are never passed to the OS, even if the user agrees: they can run code. */
-const NEVER_EXTERNAL = new Set([
-  'file', 'smb', 'nfs', 'afp', 'ftp', 'jar', 'vbscript', 'javascript', 'data', 'blob', 'shell', 'ms-msdt',
-  'search-ms', 'search', 'ms-officecmd', 'ms-word', 'ms-excel', 'ms-powerpoint', 'ms-cxh', 'ms-cxh-full',
-  'ms-appinstaller', 'mk', 'its', 'ms-its', 'hcp', 'res', 'about', 'chrome', 'view-source', 'treebrower',
-  'x-apple-systempreferences', 'applescript',
-]);
+import { getScheme, internalPageOf, isBlockedUrl, isExternalAllowed } from '../shared/url.ts';
 
 const IN_APP_SCHEMES = new Set(['http', 'https', 'about', 'data', 'blob', 'file']);
-
-export function isExternalAllowed(url: string): boolean {
-  const s = getScheme(url);
-  return !!s && !NEVER_EXTERNAL.has(s) && !IN_APP_SCHEMES.has(s) && url.length < 4096;
-}
+import type { Tab } from './tab.ts';
 
 /** Ask before handing a link to another app. Resolves true if the user agreed. */
 export async function confirmExternal(win: BaseWindow | null, url: string, origin?: string): Promise<boolean> {

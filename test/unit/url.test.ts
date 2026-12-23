@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseInput, securityOf, isBlockedUrl, internalPageOf, siteKey, displayUrl, NEW_TAB_URL } from '../../src/shared/url.ts';
+import { parseInput, securityOf, isBlockedUrl, isExternalAllowed, internalPageOf, siteKey, displayUrl, NEW_TAB_URL } from '../../src/shared/url.ts';
 
 const p = (s: string) => parseInput(s, 'duckduckgo');
 
@@ -78,4 +78,13 @@ test('site keys and display', () => {
   assert.equal(siteKey('treebrower://history/'), null);
   assert.equal(displayUrl(NEW_TAB_URL), '');
   assert.equal(displayUrl('https://a.com/'), 'https://a.com/');
+});
+
+test('only safe external protocols may be handed to other apps', () => {
+  assert.equal(isExternalAllowed('mailto:a@b.com'), true);
+  assert.equal(isExternalAllowed('tel:+1555'), true);
+  assert.equal(isExternalAllowed('zoommtg://zoom.us/join'), true);
+  for (const u of ['ms-msdt:/id PCWDiagnostic', 'search-ms:query=x', 'file:///etc/passwd', 'smb://host/share', 'javascript:alert(1)', 'https://a.com', 'view-source:x', 'treebrower://settings']) {
+    assert.equal(isExternalAllowed(u), false, u);
+  }
 });
