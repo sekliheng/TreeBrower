@@ -1,0 +1,32 @@
+// Preload for internal pages (new tab, history, bookmarks, downloads, settings, error).
+// Main allows each channel only for the page that needs it.
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+
+const SEND = new Set(['page:open', 'page:search', 'error:retry', 'error:back']);
+
+const INVOKE = new Set([
+  'newtab:data',
+  'history:query', 'history:delete', 'history:clear',
+  'bookmarks:list', 'bookmarks:add', 'bookmarks:update', 'bookmarks:remove', 'bookmarks:move',
+  'downloads:list', 'downloads:action', 'downloads:clear',
+  'settings:get', 'settings:set', 'settings:pick-download-dir', 'perms:reset', 'data:clear',
+  'error:info',
+]);
+
+const RECEIVE = new Set(['bookmarks:changed', 'downloads:changed', 'settings:changed', 'error:update']);
+
+contextBridge.exposeInMainWorld('tb', {
+  send(channel: string, payload?: unknown): void {
+    if (SEND.has(channel)) ipcRenderer.send(channel, payload);
+  },
+  invoke(channel: string, payload?: unknown): Promise<unknown> {
+    if (!INVOKE.has(channel)) return Promise.reject(new Error('Not allowed'));
+    return ipcRenderer.invoke(channel, payload);
+  },
+  on(channel: string, cb: (data: unknown) => void): () => void {
+    if (!RECEIVE.has(channel)) return () => {};
+    const listener = (_e: IpcRendererEvent, data: unknown) => cb(data);
+    ipcRenderer.on(channel, listener);
+    return () => ipcRenderer.removeListener(channel, listener);
+  },
+});

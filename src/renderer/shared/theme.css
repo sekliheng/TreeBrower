@@ -1,0 +1,90 @@
+/* TreeBrower theme. Every color is defined here once; other stylesheets use only these variables. */
+:root {
+  color-scheme: light dark;
+  --accent: #D3222A;
+  --accent-solid: #D3222A;
+  --accent-solid-hover: #B01A21;
+  --accent-soft: #FDECEC;
+  --bg: #FFFFFF;
+  --bg-alt: #F6F1F1;
+  --text: #231B1C;
+  --text-muted: #6B5E5F;
+  --border: #E6DCDC;
+  --on-accent: #FFFFFF;
+  --private-strip: #3B0F13;
+  --private-text: #F3ECEC;
+  --shadow: 0 6px 24px rgb(35 27 28 / 18%), 0 1px 3px rgb(35 27 28 / 12%);
+  --radius: 8px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent: #FF6B66;
+    --accent-solid: #D3222A;
+    --accent-solid-hover: #B01A21;
+    --accent-soft: #3A1D1F;
+    --bg: #1B1718;
+    --bg-alt: #120F10;
+    --text: #F3ECEC;
+    --text-muted: #B3A5A6;
+    --border: #382F30;
+    --shadow: 0 6px 24px rgb(0 0 0 / 50%), 0 1px 3px rgb(0 0 0 / 40%);
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, select, textarea { font: inherit; color: inherit; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+a { color: var(--accent); }
+
+svg.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+svg.icon.fill { fill: currentColor; stroke: none; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 30px; padding: 0 12px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  cursor: default; white-space: nowrap;
+}
+.btn:hover { background: var(--accent-soft); }
+.btn.primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); }
+.btn.primary:hover { background: var(--accent-solid-hover); border-color: var(--accent-solid-hover); }
+.btn.danger { color: var(--text); }
+.btn.danger svg { color: var(--accent); }
+.btn:disabled { opacity: 0.5; }
+
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border: 0; border-radius: 6px; background: transparent; color: var(--text);
+  flex: none; cursor: default;
+}
+.icon-btn:hover:not(:disabled) { background: var(--accent-soft); }
+.icon-btn:disabled { color: var(--text-muted); opacity: 0.55; }
+
+.field {
+  height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); min-width: 0;
+}
+.field:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+
+.muted { color: var(--text-muted); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; }
+}

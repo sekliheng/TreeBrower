@@ -1,0 +1,370 @@
+// History, bookmarks, favicons, site settings, app settings and downloads, on top of Database.
+import type { Database } from './database.ts';
+import type {
+  Bookmark, ClearRange, DownloadRow, DownloadState, HistoryRow, PermissionKind, SitePermission,
+} from '../../shared/types.ts';
+
+const MAX_TITLE = 1024;
+
+function likePattern(text: string): string {
+  return `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).host || null;
+  } catch {
+    return null;
+  }
+}
+
+export function rangeStart(range: ClearRange, now = Date.now()): number {
+  switch (range) {
+    case 'hour': return now - 3_600_000;
+    case 'day': return now - 86_400_000;
+    case 'week': return now - 7 * 86_400_000;
+    case 'month': return now - 28 * 86_400_000;
+    case 'all': return 0;
+  }
+}
+
+/** Only real web pages go into history. */
+export function isHistoryUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url) && url.length <= 8192;
+}
+
+export class HistoryStore {
+  private readonly db: Database;
+  constructor(db: Database) {
+    this.db = db;
+  }
+
+  addVisit(url: string, title: string, time = Date.now()): void {
+    if (!isHistoryUrl(url)) return;
+    const t = title.slice(0, MAX_TITLE);
+    this.db.enqueue(
+      `INSERT INTO urls (url, title, visit_count, last_visit) VALUES (?, ?, 1, ?)
+       ON CONFLICT(url) DO UPDATE SET visit_count = visit_count + 1, last_visit = excluded.last_visit,
+         title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE urls.title END`,
+      url, t, time,
+    );
+    this.db.enqueue('INSERT INTO visits (url_id, visit_time) SELECT id, ? FROM urls WHERE url = ?', time, url);
+  }
+
+  updateTitle(url: string, title: string): void {
+    if (!isHistoryUrl(url) || !title) return;
+    this.db.enqueue('UPDATE urls SET title = ? WHERE url = ?', title.slice(0, MAX_TITLE), url);
+  }
+
+  /** Visits newest first, older than `before`, optionally filtered by text. */
+  query(opts: { text?: string; before?: number; limit?: number }): HistoryRow[] {
+    const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
+    const before = opts.before ?? Number.MAX_SAFE_INTEGER;
+    if (opts.text) {
+      const p = likePattern(opts.text);
+      return this.db.all<HistoryRow>(
+        `SELECT v.id AS id, u.url AS url, u.title AS title, v.visit_time AS visitTime
+         FROM visits v JOIN urls u ON u.id = v.url_id
+         WHERE v.visit_time < ? AND (u.url LIKE ? ESCAPE '\\' OR u.title LIKE ? ESCAPE '\\')
+         ORDER BY v.visit_time DESC LIMIT ?`,
+        before, p, p, limit,
+      );
+    }
+    return this.db.all<HistoryRow>(
+      `SELECT v.id AS id, u.url AS url, u.title AS title, v.visit_time AS visitTime
+       FROM visits v JOIN urls u ON u.id = v.url_id
+       WHERE v.visit_time < ? ORDER BY v.visit_time DESC LIMIT ?`,
+      before, limit,
+    );
+  }
+
+  /** Address-bar suggestions from visited pages. */
+  suggest(text: string, limit = 6): { url: string; title: string }[] {
+    const t = text.trim().toLowerCase();
+    if (!t) return [];
+    const p = likePattern(t);
+    const prefix = `${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    return this.db.all(
+      `SELECT url, title FROM urls
+       WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\'
+       ORDER BY (CASE WHEN url LIKE 'https://' || ? ESCAPE '\\' OR url LIKE 'http://' || ? ESCAPE '\\'
+                  OR url LIKE 'https://www.' || ? ESCAPE '\\' THEN 0 ELSE 1 END),
+                visit_count DESC, last_visit DESC
+       LIMIT ?`,
+      p, p, prefix, prefix, prefix, limit,
+    );
+  }
+
+  deleteVisit(id: number): boolean {
+    return this.db.transaction(() => {
+      const row = this.db.stmt('SELECT url_id FROM visits WHERE id = ?').get(id) as { url_id: number } | undefined;
+      if (!row) return false;
+      this.db.stmt('DELETE FROM visits WHERE id = ?').run(id);
+      this.refreshUrl(row.url_id);
+      return true;
+    });
+  }
+
+  /** Remove every visit to a URL (used when clearing a single page completely). */
+  deleteUrl(url: string): void {
+    this.db.run('DELETE FROM urls WHERE url = ?', url);
+  }
+
+  clearRange(range: ClearRange, now = Date.now()): void {
+    const since = rangeStart(range, now);
+    this.db.transaction(() => {
+      if (since === 0) {
+        this.db.stmt('DELETE FROM visits').run();
+        this.db.stmt('DELETE FROM urls').run();
+        return;
+      }
+      this.db.stmt('DELETE FROM visits WHERE visit_time >= ?').run(since);
+      this.db.stmt('DELETE FROM urls WHERE NOT EXISTS (SELECT 1 FROM visits WHERE url_id = urls.id)').run();
+      this.db.stmt(
+        `UPDATE urls SET
+           visit_count = (SELECT COUNT(*) FROM visits WHERE url_id = urls.id),
+           last_visit = (SELECT MAX(visit_time) FROM visits WHERE url_id = urls.id)
+         WHERE last_visit >= ?`,
+      ).run(since);
+    });
+  }
+
+  count(): number {
+    return this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM visits')!.n;
+  }
+
+  private refreshUrl(urlId: number): void {
+    const left = this.db.stmt('SELECT COUNT(*) AS n, MAX(visit_time) AS last FROM visits WHERE url_id = ?')
+      .get(urlId) as { n: number; last: number | null };
+    if (left.n === 0) this.db.stmt('DELETE FROM urls WHERE id = ?').run(urlId);
+    else this.db.stmt('UPDATE urls SET visit_count = ?, last_visit = ? WHERE id = ?').run(left.n, left.last ?? 0, urlId);
+  }
+}
+
+export class FaviconStore {
+  private readonly db: Database;
+  constructor(db: Database) {
+    this.db = db;
+  }
+
+  set(pageUrl: string, data: string): void {
+    const host = hostOf(pageUrl);
+    if (!host || !data.startsWith('data:image/') || data.length > 64 * 1024) return;
+    this.db.enqueue(
+      'INSERT INTO favicons (host, data, updated) VALUES (?, ?, ?) ON CONFLICT(host) DO UPDATE SET data = excluded.data, updated = excluded.updated',
+      host, data, Date.now(),
+    );
+  }
+
+  get(pageUrl: string): string | null {
+    const host = hostOf(pageUrl);
+    if (!host) return null;
+    return this.db.get<{ data: string }>('SELECT data FROM favicons WHERE host = ?', host)?.data ?? null;
+  }
+
+  clear(): void {
+    this.db.run('DELETE FROM favicons');
+  }
+}
+
+export class BookmarkStore {
+  private cache: Bookmark[] | null = null;
+
+  private readonly db: Database;
+  private readonly favicons: FaviconStore;
+  constructor(db: Database, favicons: FaviconStore) {
+    this.db = db;
+    this.favicons = favicons;
+  }
+
+  list(): Bookmark[] {
+    if (!this.cache) {
+      this.cache = this.db
+        .all<Omit<Bookmark, 'favicon'>>('SELECT id, url, title, created, position FROM bookmarks ORDER BY position, id')
+        .map((b) => ({ ...b, favicon: this.favicons.get(b.url) }));
+    }
+    return this.cache;
+  }
+
+  findByUrl(url: string): Bookmark | null {
+    return this.list().find((b) => b.url === url) ?? null;
+  }
+
+  add(url: string, title: string): Bookmark {
+    const existing = this.findByUrl(url);
+    if (existing) return existing;
+    const pos = (this.db.get<{ p: number | null }>('SELECT MAX(position) AS p FROM bookmarks')?.p ?? -1) + 1;
+    const r = this.db.run(
+      'INSERT INTO bookmarks (url, title, created, position) VALUES (?, ?, ?, ?)',
+      url, title.slice(0, MAX_TITLE), Date.now(), pos,
+    );
+    this.cache = null;
+    return this.list().find((b) => b.id === r.lastInsertRowid)!;
+  }
+
+  update(id: number, fields: { title?: string; url?: string }): boolean {
+    const cur = this.list().find((b) => b.id === id);
+    if (!cur) return false;
+    this.db.run(
+      'UPDATE bookmarks SET title = ?, url = ? WHERE id = ?',
+      (fields.title ?? cur.title).slice(0, MAX_TITLE), fields.url ?? cur.url, id,
+    );
+    this.cache = null;
+    return true;
+  }
+
+  remove(id: number): boolean {
+    const r = this.db.run('DELETE FROM bookmarks WHERE id = ?', id);
+    this.cache = null;
+    return r.changes > 0;
+  }
+
+  move(id: number, toIndex: number): void {
+    const items = this.list().slice();
+    const from = items.findIndex((b) => b.id === id);
+    if (from < 0) return;
+    const [b] = items.splice(from, 1);
+    items.splice(Math.max(0, Math.min(toIndex, items.length)), 0, b!);
+    this.db.transaction(() => {
+      items.forEach((it, i) => this.db.stmt('UPDATE bookmarks SET position = ? WHERE id = ?').run(i, it.id));
+    });
+    this.cache = null;
+  }
+
+  suggest(text: string, limit = 3): Bookmark[] {
+    const t = text.trim().toLowerCase();
+    if (!t) return [];
+    return this.list()
+      .filter((b) => b.url.toLowerCase().includes(t) || b.title.toLowerCase().includes(t))
+      .slice(0, limit);
+  }
+
+  /** Favicons may arrive after the bookmark was listed. */
+  invalidate(): void {
+    this.cache = null;
+  }
+}
+
+/** Per-site values: permission decisions and zoom levels. */
+export class SiteSettingsStore {
+  private readonly db: Database;
+  constructor(db: Database) {
+    this.db = db;
+  }
+
+  get(origin: string, key: string): string | null {
+    return this.db.get<{ value: string }>('SELECT value FROM site_settings WHERE origin = ? AND key = ?', origin, key)?.value ?? null;
+  }
+
+  set(origin: string, key: string, value: string): void {
+    this.db.enqueue(
+      'INSERT INTO site_settings (origin, key, value, updated) VALUES (?, ?, ?, ?) ON CONFLICT(origin, key) DO UPDATE SET value = excluded.value, updated = excluded.updated',
+      origin, key, value, Date.now(),
+    );
+  }
+
+  delete(origin: string, key: string): void {
+    this.db.run('DELETE FROM site_settings WHERE origin = ? AND key = ?', origin, key);
+  }
+
+  deleteKeyPrefix(prefix: string): void {
+    this.db.run("DELETE FROM site_settings WHERE key LIKE ? ESCAPE '\\'", `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+  }
+
+  permissions(): SitePermission[] {
+    return this.db
+      .all<{ origin: string; key: string; value: string }>(
+        "SELECT origin, key, value FROM site_settings WHERE key LIKE 'perm:%' ORDER BY origin, key",
+      )
+      .map((r) => ({ origin: r.origin, permission: r.key.slice(5) as PermissionKind, allowed: r.value === 'allow' }));
+  }
+}
+
+export class SettingsStore {
+  private readonly db: Database;
+  constructor(db: Database) {
+    this.db = db;
+  }
+
+  getAll(): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const r of this.db.all<{ key: string; value: string }>('SELECT key, value FROM settings')) {
+      try {
+        out[r.key] = JSON.parse(r.value);
+      } catch {
+        /* ignore corrupt value; default applies */
+      }
+    }
+    return out;
+  }
+
+  set(key: string, value: unknown): void {
+    this.db.run(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      key, JSON.stringify(value),
+    );
+  }
+}
+
+export class DownloadStore {
+  private readonly db: Database;
+  constructor(db: Database) {
+    this.db = db;
+  }
+
+  insert(row: Omit<DownloadRow, 'id' | 'canResume'>): number {
+    return this.db.run(
+      'INSERT INTO downloads (url, filename, path, state, received, total, start_time) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      row.url, row.filename, row.path, row.state, row.received, row.total, row.startTime,
+    ).lastInsertRowid;
+  }
+
+  /** Progress updates are frequent, so they are batched. */
+  update(id: number, state: DownloadState, received: number, total: number, path: string): void {
+    this.db.enqueue('UPDATE downloads SET state = ?, received = ?, total = ?, path = ? WHERE id = ?', state, received, total, path, id);
+  }
+
+  list(limit = 500): DownloadRow[] {
+    return this.db
+      .all<Omit<DownloadRow, 'canResume'>>(
+        'SELECT id, url, filename, path, state, received, total, start_time AS startTime FROM downloads ORDER BY start_time DESC LIMIT ?',
+        limit,
+      )
+      .map((r) => ({ ...r, canResume: false }));
+  }
+
+  remove(id: number): void {
+    this.db.run('DELETE FROM downloads WHERE id = ?', id);
+  }
+
+  /** Finished entries only: running downloads stay listed. */
+  clearRange(since: number): void {
+    this.db.run("DELETE FROM downloads WHERE start_time >= ? AND state NOT IN ('progressing', 'paused')", since);
+  }
+
+  /** After a crash, downloads that were running can no longer resume. */
+  markStaleInterrupted(): void {
+    this.db.run("UPDATE downloads SET state = 'interrupted' WHERE state IN ('progressing', 'paused')");
+  }
+}
+
+export interface Stores {
+  history: HistoryStore;
+  favicons: FaviconStore;
+  bookmarks: BookmarkStore;
+  site: SiteSettingsStore;
+  settings: SettingsStore;
+  downloads: DownloadStore;
+}
+
+export function createStores(db: Database): Stores {
+  const favicons = new FaviconStore(db);
+  return {
+    history: new HistoryStore(db),
+    favicons,
+    bookmarks: new BookmarkStore(db, favicons),
+    site: new SiteSettingsStore(db),
+    settings: new SettingsStore(db),
+    downloads: new DownloadStore(db),
+  };
+}

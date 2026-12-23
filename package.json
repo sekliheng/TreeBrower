@@ -1,0 +1,30 @@
+{
+  "name": "treebrower",
+  "productName": "TreeBrower",
+  "version": "1.0.0",
+  "description": "TreeBrower: a fast, minimal, secure Chromium browser",
+  "main": "dist/main/main.js",
+  "author": "TreeBrower",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:dev": "node scripts/build.mjs --dev",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "npm run build && electron .",
+    "dev": "npm run build:dev && electron .",
+    "test": "npm run build && node --test --experimental-strip-types test/unit/*.test.ts && npm run test:electron",
+    "test:unit": "node --test --experimental-strip-types test/unit/*.test.ts",
+    "test:electron": "electron test/electron/run.cjs",
+    "bench": "npm run build && electron test/electron/bench.mjs",
+    "dist:mac": "npm run build && electron-builder --mac --arm64 --x64 --publish never",
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}

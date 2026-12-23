@@ -1,0 +1,74 @@
+// Integration tests that run inside the real Electron app (development build).
+// Usage: npm run test:electron   (builds first via `npm test`)
+const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const http = require('node:http');
+const assert = require('node:assert/strict');
+const { app } = require('electron');
+
+const root = path.join(__dirname, '..', '..');
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-e2e-'));
+process.env.TB_USER_DATA = profile;
+process.env.TB_TEST_HOOKS = '1';
+process.env.TB_NO_RESTORE = '1';
+process.env.TB_HIDDEN = process.env.TB_SHOW === '1' ? '0' : '1';
+process.env.TB_QUIT_ON_CLOSE = '0';
+require(path.join(root, 'dist/main/main.js'));
+
+const tests = [];
+global.test = (name, fn) => tests.push({ name, fn });
+const only = process.env.TB_ONLY;
+for (const f of fs.readdirSync(__dirname).filter((f) => f.endsWith('.test.cjs')).sort()) {
+  if (only && !f.includes(only)) continue;
+  require(path.join(__dirname, f));
+}
+
+function startServer() {
+  return new Promise((resolve) => {
+    const srv = http.createServer((req, res) => {
+      const u = new URL(req.url, 'http://localhost');
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      if (u.pathname === '/form') {
+        res.end('<!doctype html><title>Form</title><form><input id="name" name="name"><textarea id="t"></textarea></form>');
+      } else if (u.pathname === '/long') {
+        res.end(`<!doctype html><title>Long ${u.search}</title><body style="margin:0">${'<p>line</p>'.repeat(800)}</body>`);
+      } else if (u.pathname === '/popup') {
+        res.end('<!doctype html><title>Opener</title><a id="a" href="/page?x=popup" target="_blank">open</a>');
+      } else if (u.pathname === '/file.bin') {
+        res.setHeader('content-type', 'application/octet-stream');
+        res.setHeader('content-disposition', 'attachment; filename="test file.bin"');
+        res.end(Buffer.alloc(64 * 1024, 7));
+      } else if (u.pathname === '/favicon.ico') {
+        res.statusCode = 404;
+        res.end();
+      } else {
+        res.end(`<!doctype html><title>Page ${u.search}</title><h1>Hello</h1><p>find me, find me, find me</p>`);
+      }
+    }).listen(0, '127.0.0.1', () => resolve(srv));
+  });
+}
+
+app.whenReady().then(async () => {
+  const srv = await startServer();
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const tb = globalThis.__tb;
+  await tb.waitFor(() => tb.BrowserWindowCtl.all.size > 0 && [...tb.BrowserWindowCtl.all.values()][0].uiReadyAt > 0, 30000);
+  const ctx = { tb, base, win: () => [...tb.BrowserWindowCtl.all.values()][0], sleep: (ms) => new Promise((r) => setTimeout(r, ms)), assert };
+  let failed = 0;
+  console.log(`TAP version 13\n1..${tests.length}`);
+  for (const [i, t] of tests.entries()) {
+    const t0 = Date.now();
+    try {
+      await Promise.race([t.fn(ctx), new Promise((_, rej) => setTimeout(() => rej(new Error('test timeout')), 120000))]);
+      console.log(`ok ${i + 1} - ${t.name} (${Date.now() - t0} ms)`);
+    } catch (e) {
+      failed++;
+      console.log(`not ok ${i + 1} - ${t.name}\n  ---\n  ${String(e && e.stack || e).split('\n').slice(0, 6).join('\n  ')}\n  ...`);
+    }
+  }
+  console.log(`# pass ${tests.length - failed}\n# fail ${failed}`);
+  srv.close();
+  fs.rmSync(profile, { recursive: true, force: true });
+  app.exit(failed ? 1 : 0);
+});

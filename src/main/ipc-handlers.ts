@@ -1,0 +1,297 @@
+// Every IPC endpoint, with the roles allowed to call it and the shape of its input.
+import { app, dialog, type WebContents } from 'electron';
+import { ctx } from './context.ts';
+import { onInvoke, onMessage, sendToRole, type Caller } from './ipc.ts';
+import { BrowserWindowCtl, broadcastBookmarksChanged, tabForWebContents } from './window.ts';
+import { popupMainMenu, popupTabMenu } from './menu.ts';
+import { openInternal } from './commands.ts';
+import { rangeStart } from './db/stores.ts';
+import { SLEEP_CHOICES, SETTING_KEYS } from './settings.ts';
+import { SEARCH_ENGINES, getSearchEngine, internalPageOf } from '../shared/url.ts';
+import { v, webUrl } from '../shared/validate.ts';
+import type { ClearKind, ClearRange, PermissionKind } from '../shared/types.ts';
+import type { Tab } from './tab.ts';
+
+const rect = v.obj({ x: v.num(-10000, 100000), y: v.num(-10000, 100000), width: v.num(0, 100000), height: v.num(0, 100000) });
+const id = v.obj({ id: v.int(-1e9, 1e9) });
+const none = v.none();
+const RANGES = ['hour', 'day', 'week', 'month', 'all'] as const;
+const CLEAR_KINDS = ['history', 'cookies', 'cache', 'downloads', 'permissions', 'zoom'] as const;
+const PERMS = ['camera', 'microphone', 'geolocation', 'notifications'] as const;
+const PAGES = ['newtab', 'history', 'bookmarks', 'downloads', 'settings'] as const;
+
+function winOf(c: Caller): BrowserWindowCtl | null {
+  const w = BrowserWindowCtl.all.get(c.windowId);
+  return w && !w.isClosed ? w : null;
+}
+
+function tabOf(c: Caller, tabId: number): { w: BrowserWindowCtl; t: Tab } | null {
+  const w = winOf(c);
+  const t = w?.tabs.find((x) => x.id === tabId);
+  return w && t ? { w, t } : null;
+}
+
+/** The tab that hosts an internal page or error page. */
+function callerTab(sender: WebContents): Tab | null {
+  const direct = tabForWebContents(sender);
+  if (direct) return direct;
+  for (const w of BrowserWindowCtl.all.values()) {
+    for (const t of w.tabs) if (t.errorView?.webContents === sender) return t;
+  }
+  return null;
+}
+
+function openFromPage(c: Caller, url: string, newTab: boolean): void {
+  const w = winOf(c);
+  const tab = callerTab(c.sender);
+  if (!w || !tab) return;
+  if (newTab) w.openInNewTab(url, false);
+  else tab.navigate(url);
+}
+
+function broadcastSettings(): void {
+  sendToRole('settings', 'settings:changed', null);
+  sendToRole('newtab', 'bookmarks:changed', null);
+}
+
+export function notifyBookmarksChanged(): void {
+  broadcastBookmarksChanged();
+  sendToRole('bookmarks', 'bookmarks:changed', null);
+  sendToRole('newtab', 'bookmarks:changed', null);
+}
+
+let downloadsTimer: ReturnType<typeof setTimeout> | null = null;
+/** Throttled to 4 updates a second. */
+export function notifyDownloadsChanged(): void {
+  if (downloadsTimer) return;
+  downloadsTimer = setTimeout(() => {
+    downloadsTimer = null;
+    sendToRole('downloads', 'downloads:changed', null);
+    for (const w of BrowserWindowCtl.all.values()) w.scheduleState();
+  }, 250);
+}
+
+export function registerIpcHandlers(): void {
+  // ------------------------------------------------------------ browser UI
+  onMessage('ui:ready', ['ui'], none, (_i, c) => winOf(c)?.uiDidRender());
+  onMessage('ui:anchors', ['ui'], v.obj({ omnibox: rect, site: rect, star: rect }), (a, c) => winOf(c)?.setAnchors(a));
+  onMessage('ui:focus-content', ['ui'], none, (_i, c) => winOf(c)?.active?.wc?.focus());
+
+  onMessage('tab:new', ['ui'], none, (_i, c) => winOf(c)?.newTab());
+  onMessage('tab:activate', ['ui'], id, ({ id: tid }, c) => {
+    const r = tabOf(c, tid);
+    if (r) r.w.setActive(r.t);
+  });
+  onMessage('tab:close', ['ui'], id, ({ id: tid }, c) => {
+    const r = tabOf(c, tid);
+    if (r) r.w.closeTab(r.t);
+  });
+  onMessage('tab:move', ['ui'], v.obj({ id: v.int(), index: v.int(0, 10000) }), ({ id: tid, index }, c) => {
+    const r = tabOf(c, tid);
+    if (r) r.w.moveTab(r.t, index);
+  });
+  onMessage('tab:mute', ['ui'], id, ({ id: tid }, c) => {
+    const r = tabOf(c, tid);
+    if (r) r.t.setMuted(!r.t.muted);
+  });
+  onMessage('tab:menu', ['ui'], v.obj({ id: v.int(), x: v.num(), y: v.num() }), ({ id: tid, x, y }, c) => {
+    const r = tabOf(c, tid);
+    if (r) popupTabMenu(r.w, r.t, x, y);
+  });
+
+  onMessage('nav:back', ['ui'], none, (_i, c) => winOf(c)?.active?.goBack());
+  onMessage('nav:forward', ['ui'], none, (_i, c) => winOf(c)?.active?.goForward());
+  onMessage('nav:reload', ['ui'], v.optional(v.bool()), (hard, c) => winOf(c)?.active?.reload(hard === true));
+  onMessage('nav:stop', ['ui'], none, (_i, c) => winOf(c)?.active?.stop());
+  onMessage('nav:home', ['ui'], none, (_i, c) => winOf(c)?.goHome());
+  onMessage('nav:go', ['ui'], v.obj({ text: v.str(8192), newTab: v.bool() }), ({ text, newTab }, c) => {
+    const w = winOf(c);
+    if (!w) return;
+    w.hideSuggestions();
+    w.navigateInput(text, w.active, newTab);
+  });
+
+  onMessage('omni:input', ['ui'], v.obj({ text: v.str(8192) }), ({ text }, c) => winOf(c)?.omniInput(text));
+  onMessage('omni:select', ['ui'], v.obj({ index: v.int(-1, 50) }), ({ index }, c) => winOf(c)?.omniSelect(index));
+  onMessage('omni:pick', ['ui', 'overlay'], v.obj({ index: v.int(0, 50), newTab: v.bool() }), ({ index, newTab }, c) =>
+    winOf(c)?.omniPick(index, newTab),
+  );
+  onMessage('omni:close', ['ui'], none, (_i, c) => winOf(c)?.hideSuggestions());
+
+  onMessage('find:query', ['ui'], v.obj({ text: v.str(1000), forward: v.bool(), newSearch: v.bool() }), (q, c) =>
+    winOf(c)?.find(q.text, q.forward, q.newSearch),
+  );
+  onMessage('find:close', ['ui'], none, (_i, c) => winOf(c)?.closeFind());
+
+  onMessage('bookmark:toggle', ['ui'], none, (_i, c) => {
+    winOf(c)?.toggleBookmark();
+    notifyBookmarksChanged();
+  });
+  onMessage('bookmarkbar:open', ['ui'], v.obj({ id: v.int(), newTab: v.bool() }), ({ id: bid, newTab }, c) => {
+    const w = winOf(c);
+    const b = ctx.stores.bookmarks.list().find((x) => x.id === bid);
+    if (!w || !b) return;
+    if (newTab) w.openInNewTab(b.url, false);
+    else w.active?.navigate(b.url);
+  });
+  onMessage('menu:main', ['ui'], v.obj({ x: v.num(), y: v.num() }), ({ x, y }, c) => {
+    const w = winOf(c);
+    if (w) popupMainMenu(w, x, y);
+  });
+  onMessage('page:show', ['ui'], v.obj({ page: v.oneOf(PAGES) }), ({ page }, c) => {
+    const w = winOf(c);
+    if (w) openInternal(w, `treebrower://${page}/`);
+  });
+  onMessage('zoom:reset', ['ui'], none, (_i, c) => winOf(c)?.active?.zoom(0));
+
+  // ------------------------------------------------------------ overlay
+  onMessage('perm:respond', ['overlay'], v.obj({ id: v.int(), allow: v.bool() }), ({ id: pid, allow }, c) =>
+    ctx.permissions.respond(pid, allow, c.windowId),
+  );
+  onMessage('bookmark:save', ['overlay'], v.obj({ id: v.int(), title: v.str(1024), url: webUrl }), (b, c) => {
+    ctx.stores.bookmarks.update(b.id, { title: b.title.trim() || b.url, url: b.url });
+    winOf(c)?.overlay.hide('bookmark');
+    notifyBookmarksChanged();
+  });
+  onMessage('bookmark:remove', ['overlay'], id, ({ id: bid }, c) => {
+    ctx.stores.bookmarks.remove(bid);
+    winOf(c)?.overlay.hide('bookmark');
+    notifyBookmarksChanged();
+  });
+  onMessage('overlay:close', ['overlay'], none, (_i, c) => {
+    const w = winOf(c);
+    if (!w) return;
+    w.overlay.hide('bookmark');
+    w.active?.wc?.focus();
+  });
+
+  // ------------------------------------------------------------ internal pages
+  const pages = ['newtab', 'history', 'bookmarks', 'downloads', 'settings'] as const;
+  onMessage('page:open', pages, v.obj({ url: webUrl, newTab: v.bool() }), ({ url, newTab }, c) => {
+    if (url.startsWith('treebrower:') && !internalPageOf(url)) return;
+    openFromPage(c, url, newTab);
+  });
+  onMessage('page:search', ['newtab'], v.obj({ text: v.str(8192) }), ({ text }, c) => {
+    const w = winOf(c);
+    const tab = callerTab(c.sender);
+    if (w && tab) w.navigateInput(text, tab);
+  });
+
+  onInvoke('newtab:data', ['newtab'], none, () => ({
+    bookmarks: ctx.stores.bookmarks.list().slice(0, 48),
+    engine: getSearchEngine(ctx.settings.get('searchEngine')).name,
+  }));
+
+  onInvoke('history:query', ['history'], v.obj({ text: v.optional(v.str(500)), before: v.optional(v.num(0)), limit: v.optional(v.int(1, 500)) }), (q) =>
+    ctx.stores.history.query({ text: q.text?.trim() || undefined, before: q.before, limit: q.limit }),
+  );
+  onInvoke('history:delete', ['history'], id, ({ id: hid }) => ctx.stores.history.deleteVisit(hid));
+  onInvoke('history:clear', ['history', 'settings'], v.obj({ range: v.oneOf(RANGES) }), ({ range }) => {
+    ctx.stores.history.clearRange(range);
+    if (range === 'all') ctx.stores.favicons.clear();
+    return true;
+  });
+
+  onInvoke('bookmarks:list', ['bookmarks'], none, () => ctx.stores.bookmarks.list());
+  onInvoke('bookmarks:add', ['bookmarks'], v.obj({ title: v.str(1024), url: webUrl }), (b) => {
+    const r = ctx.stores.bookmarks.add(b.url, b.title.trim() || b.url);
+    notifyBookmarksChanged();
+    return r;
+  });
+  onInvoke('bookmarks:update', ['bookmarks'], v.obj({ id: v.int(), title: v.str(1024), url: webUrl }), (b) => {
+    const ok = ctx.stores.bookmarks.update(b.id, { title: b.title.trim() || b.url, url: b.url });
+    notifyBookmarksChanged();
+    return ok;
+  });
+  onInvoke('bookmarks:remove', ['bookmarks', 'newtab'], id, ({ id: bid }) => {
+    const ok = ctx.stores.bookmarks.remove(bid);
+    notifyBookmarksChanged();
+    return ok;
+  });
+  onInvoke('bookmarks:move', ['bookmarks'], v.obj({ id: v.int(), index: v.int(0, 100000) }), ({ id: bid, index }) => {
+    ctx.stores.bookmarks.move(bid, index);
+    notifyBookmarksChanged();
+    return true;
+  });
+
+  onInvoke('downloads:list', ['downloads'], none, (_i, c) => {
+    const w = winOf(c);
+    return ctx.downloads.list(w?.isPrivate ?? false).map((r) => ({ ...r, exists: ctx.downloads.fileExists(r.path) }));
+  });
+  onInvoke('downloads:action', ['downloads'], v.obj({ id: v.int(-1e9, 1e9), action: v.oneOf(['pause', 'resume', 'cancel', 'open', 'show', 'remove'] as const) }), (a, c) => {
+    ctx.downloads.action(a.id, a.action, winOf(c)?.isPrivate ?? false);
+    return true;
+  });
+  onInvoke('downloads:clear', ['downloads'], none, (_i, c) => {
+    if (winOf(c)?.isPrivate) ctx.downloads.clearPrivate();
+    else ctx.downloads.clearList(0);
+    return true;
+  });
+
+  onInvoke('settings:get', ['settings'], none, (_i, c) => ({
+    settings: ctx.settings.all,
+    engines: SEARCH_ENGINES.map((e) => ({ id: e.id, name: e.name })),
+    sleepChoices: SLEEP_CHOICES,
+    permissions: ctx.permissions.list(),
+    isPrivate: winOf(c)?.isPrivate ?? false,
+    versions: {
+      app: app.getVersion(),
+      electron: process.versions.electron,
+      chromium: process.versions.chrome,
+      node: process.versions.node,
+    },
+  }));
+  onInvoke('settings:set', ['settings'], v.obj({ key: v.oneOf(SETTING_KEYS.filter((k) => k !== 'downloadDir')), value: (x: unknown) => x }), ({ key, value }) => {
+    ctx.settings.set(key, value);
+    broadcastSettings();
+    return ctx.settings.all;
+  });
+  onInvoke('settings:pick-download-dir', ['settings'], none, async (_i, c) => {
+    const w = winOf(c);
+    const opts = { title: 'Choose download folder', defaultPath: ctx.settings.get('downloadDir'), properties: ['openDirectory' as const, 'createDirectory' as const] };
+    const r = w ? await dialog.showOpenDialog(w.win, opts) : await dialog.showOpenDialog(opts);
+    if (!r.canceled && r.filePaths[0]) ctx.settings.set('downloadDir', r.filePaths[0]);
+    return ctx.settings.all;
+  });
+  onInvoke('perms:reset', ['settings'], v.obj({ origin: v.str(2048), permission: v.oneOf(PERMS) }), ({ origin, permission }) => {
+    ctx.permissions.reset(origin, permission as PermissionKind);
+    return ctx.permissions.list();
+  });
+  onInvoke('data:clear', ['settings'], v.obj({ kinds: v.array(v.oneOf(CLEAR_KINDS), 10), range: v.oneOf(RANGES) }), async ({ kinds, range }) => {
+    await clearBrowsingData(kinds, range);
+    broadcastSettings();
+    return ctx.permissions.list();
+  });
+
+  // ------------------------------------------------------------ error page
+  onInvoke('error:info', ['error'], none, (_i, c) => {
+    const tab = callerTab(c.sender);
+    const e = tab?.error;
+    if (!tab || !e) return null;
+    return { ...e, canGoBack: tab.canGoBack() };
+  });
+  onMessage('error:retry', ['error'], none, (_i, c) => callerTab(c.sender)?.reload());
+  onMessage('error:back', ['error'], none, (_i, c) => callerTab(c.sender)?.goBack());
+}
+
+export async function clearBrowsingData(kinds: readonly ClearKind[], range: ClearRange): Promise<void> {
+  const ses = ctx.webSession;
+  const set = new Set(kinds);
+  if (set.has('history')) {
+    ctx.stores.history.clearRange(range);
+    if (range === 'all') ctx.stores.favicons.clear();
+  }
+  if (set.has('downloads')) ctx.downloads.clearList(rangeStart(range));
+  if (set.has('permissions')) ctx.permissions.clearAll();
+  if (set.has('zoom')) ctx.stores.site.deleteKeyPrefix('zoom');
+  // Chromium's site data cannot be cleared by time range here, so these always clear everything.
+  if (set.has('cookies')) {
+    await ses.clearData({ dataTypes: ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems', 'webSQL', 'backgroundFetch'] });
+    await ses.clearAuthCache();
+  }
+  if (set.has('cache')) {
+    await ses.clearCache();
+    await ses.clearCodeCaches({});
+    await ses.clearHostResolverCache();
+  }
+}

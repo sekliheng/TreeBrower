@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<title>TreeBrower</title>
+<link rel="stylesheet" href="/shared/theme.css">
+<link rel="stylesheet" href="/ui/ui.css">
+<script defer src="/ui/ui.js"></script>
+</head>
+<body>
+<div id="tabstrip" class="drag">
+  <div id="tabs" role="tablist" aria-label="Tabs"></div>
+  <button id="newtab" class="icon-btn no-drag" title="New tab" aria-label="New tab"></button>
+  <div class="spacer"></div>
+  <div id="private-label" hidden></div>
+</div>
+<div id="toolbar">
+  <button id="back" class="icon-btn" title="Back" aria-label="Back"></button>
+  <button id="forward" class="icon-btn" title="Forward" aria-label="Forward"></button>
+  <button id="reload" class="icon-btn" title="Reload" aria-label="Reload"></button>
+  <button id="home" class="icon-btn" title="Home" aria-label="Home"></button>
+  <div id="omnibox">
+    <button id="site" class="site no-drag" aria-label="Site information"></button>
+    <input id="address" type="text" spellcheck="false" autocomplete="off" aria-label="Address and search bar" placeholder="Search or enter address">
+    <button id="zoom" class="zoom-badge" hidden title="Reset zoom"></button>
+    <button id="star" class="icon-btn star" title="Bookmark this page" aria-label="Bookmark this page"></button>
+  </div>
+  <button id="downloads" class="icon-btn" title="Downloads" aria-label="Downloads"><svg class="ring" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="12"/></svg></button>
+  <button id="menu" class="icon-btn" title="Menu" aria-label="Menu"></button>
+  <div id="loadbar" hidden></div>
+</div>
+<div id="bookmarksbar" hidden></div>
+<div id="findbar" hidden>
+  <input id="find-input" class="field" type="text" spellcheck="false" aria-label="Find in page" placeholder="Find in page">
+  <span id="find-count" class="muted" aria-live="polite"></span>
+  <button id="find-prev" class="icon-btn" title="Previous match" aria-label="Previous match"></button>
+  <button id="find-next" class="icon-btn" title="Next match" aria-label="Next match"></button>
+  <button id="find-close" class="icon-btn" title="Close find bar" aria-label="Close find bar"></button>
+</div>
+</body>
+</html>

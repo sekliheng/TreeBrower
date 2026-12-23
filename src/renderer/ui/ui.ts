@@ -1,0 +1,503 @@
+// Browser UI: tab strip, toolbar, address bar, bookmarks bar and find bar.
+// Renders the state main sends; every action is a message back to main.
+import { icon } from '../shared/icons.ts';
+import type { SuggestionsPayload, TabInfo, UiState } from '../../shared/types.ts';
+
+interface TbApi {
+  send(channel: string, payload?: unknown): void;
+  on(channel: string, cb: (data: unknown) => void): () => void;
+}
+const tb = (window as unknown as { tb: TbApi }).tb;
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const tabsEl = $('tabs');
+const address = $<HTMLInputElement>('address');
+const site = $<HTMLButtonElement>('site');
+const star = $<HTMLButtonElement>('star');
+const zoomBtn = $<HTMLButtonElement>('zoom');
+const backBtn = $<HTMLButtonElement>('back');
+const fwdBtn = $<HTMLButtonElement>('forward');
+const reloadBtn = $<HTMLButtonElement>('reload');
+const loadbar = $('loadbar');
+const dlBtn = $<HTMLButtonElement>('downloads');
+const bmBar = $('bookmarksbar');
+const findbar = $('findbar');
+const findInput = $<HTMLInputElement>('find-input');
+const findCount = $('find-count');
+
+let state: UiState | null = null;
+let isMac = navigator.platform.toLowerCase().includes('mac');
+
+// ------------------------------------------------------------------ static icons
+$('newtab').append(icon('plus'));
+backBtn.append(icon('back'));
+fwdBtn.append(icon('forward'));
+reloadBtn.append(icon('reload'));
+$('home').append(icon('home'));
+star.append(icon('star'));
+dlBtn.append(icon('download'));
+$('menu').append(icon('menu'));
+$('find-prev').append(icon('up'));
+$('find-next').append(icon('down'));
+$('find-close').append(icon('close'));
+
+// ------------------------------------------------------------------ tabs
+
+const tabEls = new Map<number, HTMLElement>();
+
+function makeTab(t: TabInfo): HTMLElement {
+  const el = document.createElement('div');
+  el.className = 'tab';
+  el.setAttribute('role', 'tab');
+  el.dataset.id = String(t.id);
+  const fav = document.createElement('span');
+  fav.className = 'fav';
+  const title = document.createElement('span');
+  title.className = 'title';
+  const audio = document.createElement('button');
+  audio.className = 'icon-btn audio';
+  audio.hidden = true;
+  const close = document.createElement('button');
+  close.className = 'icon-btn close';
+  close.setAttribute('aria-label', 'Close tab');
+  close.title = 'Close tab';
+  close.tabIndex = -1;
+  close.append(icon('close'));
+  el.append(fav, title, audio, close);
+
+  close.addEventListener('click', (e) => {
+    e.stopPropagation();
+    tb.send('tab:close', { id: t.id });
+  });
+  audio.addEventListener('click', (e) => {
+    e.stopPropagation();
+    tb.send('tab:mute', { id: t.id });
+  });
+  el.addEventListener('auxclick', (e) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      tb.send('tab:close', { id: t.id });
+    }
+  });
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    tb.send('tab:menu', { id: t.id, x: e.clientX, y: e.clientY });
+  });
+  el.addEventListener('pointerdown', (e) => startDrag(e, el, t.id));
+  return el;
+}
+
+function updateTab(el: HTMLElement, t: TabInfo, active: boolean): void {
+  el.classList.toggle('active', active);
+  el.classList.toggle('pinned', t.pinned);
+  el.classList.toggle('asleep', t.asleep);
+  el.setAttribute('aria-selected', String(active));
+  const label = t.title || t.url || 'New Tab';
+  el.title = t.asleep ? `${label} (sleeping to save memory)` : label;
+  const title = el.querySelector('.title') as HTMLElement;
+  if (title.textContent !== label) title.textContent = label;
+
+  const fav = el.querySelector('.fav') as HTMLElement;
+  const favKey = t.loading ? 'loading' : t.crashed ? 'crashed' : t.favicon ?? (t.url.startsWith('treebrower:') ? 'tree' : 'globe');
+  if (fav.dataset.key !== favKey) {
+    fav.dataset.key = favKey;
+    fav.textContent = '';
+    if (t.loading) {
+      const s = document.createElement('span');
+      s.className = 'spinner';
+      fav.append(s);
+    } else if (t.crashed) {
+      fav.append(icon('warning'));
+    } else if (t.favicon) {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = t.favicon;
+      img.addEventListener('error', () => {
+        fav.textContent = '';
+        fav.append(icon('globe'));
+      }, { once: true });
+      fav.append(img);
+    } else {
+      fav.append(icon(t.url.startsWith('treebrower:') ? 'tree' : 'globe'));
+    }
+  }
+
+  const audio = el.querySelector('.audio') as HTMLButtonElement;
+  const showAudio = t.audible || t.muted;
+  audio.hidden = !showAudio || t.pinned && !t.muted && !t.audible;
+  const audioKey = t.muted ? 'muted' : 'speaker';
+  if (showAudio && audio.dataset.key !== audioKey) {
+    audio.dataset.key = audioKey;
+    audio.textContent = '';
+    audio.append(icon(t.muted ? 'muted' : 'speaker'));
+    audio.title = t.muted ? 'Unmute tab' : 'Mute tab';
+    audio.setAttribute('aria-label', audio.title);
+  }
+}
+
+function renderTabs(s: UiState): void {
+  const seen = new Set<number>();
+  let prev: Element | null = null;
+  for (const t of s.tabs) {
+    seen.add(t.id);
+    let el = tabEls.get(t.id);
+    if (!el) {
+      el = makeTab(t);
+      tabEls.set(t.id, el);
+    }
+    updateTab(el, t, t.id === s.activeId);
+    const expectedNext: Element | null = prev ? prev.nextElementSibling : tabsEl.firstElementChild;
+    if (expectedNext !== el && !dragging) tabsEl.insertBefore(el, expectedNext);
+    prev = el;
+  }
+  for (const [id, el] of tabEls) {
+    if (!seen.has(id)) {
+      el.remove();
+      tabEls.delete(id);
+    }
+  }
+  const narrow = tabsEl.clientWidth / Math.max(1, s.tabs.filter((t) => !t.pinned).length) < 90;
+  for (const el of tabEls.values()) el.classList.toggle('narrow', narrow);
+}
+
+// Click to activate; drag to reorder.
+let dragging: { id: number; el: HTMLElement; startX: number; moved: boolean; pointerId: number } | null = null;
+
+function startDrag(e: PointerEvent, el: HTMLElement, id: number): void {
+  if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+  tb.send('tab:activate', { id });
+  dragging = { id, el, startX: e.clientX, moved: false, pointerId: e.pointerId };
+  el.setPointerCapture(e.pointerId);
+}
+
+tabsEl.addEventListener('pointermove', (e) => {
+  const d = dragging;
+  if (!d || e.pointerId !== d.pointerId) return;
+  if (!d.moved && Math.abs(e.clientX - d.startX) < 5) return;
+  d.moved = true;
+  d.el.classList.add('dragging');
+  const others = [...tabsEl.children].filter((c) => c !== d.el) as HTMLElement[];
+  let before: HTMLElement | null = null;
+  for (const o of others) {
+    const r = o.getBoundingClientRect();
+    if (e.clientX < r.left + r.width / 2) {
+      before = o;
+      break;
+    }
+  }
+  if (before !== d.el.nextElementSibling) tabsEl.insertBefore(d.el, before);
+});
+
+function endDrag(e: PointerEvent): void {
+  const d = dragging;
+  if (!d || e.pointerId !== d.pointerId) return;
+  dragging = null;
+  d.el.classList.remove('dragging');
+  if (d.moved) {
+    const index = [...tabsEl.children].indexOf(d.el);
+    tb.send('tab:move', { id: d.id, index });
+  }
+}
+tabsEl.addEventListener('pointerup', endDrag);
+tabsEl.addEventListener('pointercancel', endDrag);
+
+$('newtab').addEventListener('click', () => tb.send('tab:new'));
+
+// ------------------------------------------------------------------ toolbar
+
+backBtn.addEventListener('click', () => tb.send('nav:back'));
+fwdBtn.addEventListener('click', () => tb.send('nav:forward'));
+reloadBtn.addEventListener('click', (e) => {
+  if (state?.nav.loading) tb.send('nav:stop');
+  else tb.send('nav:reload', e.shiftKey);
+});
+$('home').addEventListener('click', () => tb.send('nav:home'));
+star.addEventListener('click', () => tb.send('bookmark:toggle'));
+zoomBtn.addEventListener('click', () => tb.send('zoom:reset'));
+dlBtn.addEventListener('click', () => tb.send('page:show', { page: 'downloads' }));
+$('menu').addEventListener('click', () => {
+  const r = $('menu').getBoundingClientRect();
+  tb.send('menu:main', { x: r.left, y: r.bottom + 2 });
+});
+
+const SECURITY_LABELS: Record<string, { icon: 'lock' | 'warning' | 'tree' | 'file' | 'search'; text: string; cls: string; title: string }> = {
+  secure: { icon: 'lock', text: '', cls: '', title: 'Connection is secure' },
+  insecure: { icon: 'warning', text: 'Not secure', cls: 'warn', title: 'Your connection to this site is not secure. Do not enter passwords or card details.' },
+  'cert-error': { icon: 'warning', text: 'Certificate error', cls: 'error', title: 'This site’s security certificate is not valid. The page was not loaded.' },
+  internal: { icon: 'tree', text: '', cls: '', title: 'TreeBrower page' },
+  file: { icon: 'file', text: 'File', cls: '', title: 'You are viewing a local file' },
+  none: { icon: 'search', text: '', cls: '', title: '' },
+};
+
+function renderToolbar(s: UiState): void {
+  const n = s.nav;
+  backBtn.disabled = !n.canGoBack;
+  fwdBtn.disabled = !n.canGoForward;
+  const reloadKey = n.loading ? 'stop' : 'reload';
+  if (reloadBtn.dataset.key !== reloadKey) {
+    reloadBtn.dataset.key = reloadKey;
+    reloadBtn.textContent = '';
+    reloadBtn.append(icon(reloadKey));
+    reloadBtn.title = n.loading ? 'Stop loading' : 'Reload';
+    reloadBtn.setAttribute('aria-label', reloadBtn.title);
+  }
+  loadbar.hidden = !n.loading;
+  // Keep what the user is typing, unless they switched tabs or the page has focus.
+  const tabSwitched = lastActiveId !== s.activeId;
+  lastActiveId = s.activeId;
+  if (tabSwitched || !editing || !document.hasFocus()) {
+    if (tabSwitched && editing) {
+      editing = false;
+      suggestions = { items: [], selected: -1 };
+    }
+    if (document.activeElement !== address || !document.hasFocus() || tabSwitched) address.value = n.url;
+  }
+
+  const sec = SECURITY_LABELS[n.url ? n.security : 'none'] ?? SECURITY_LABELS.none!;
+  const secKey = `${sec.icon}|${sec.text}|${sec.cls}`;
+  if (site.dataset.key !== secKey) {
+    site.dataset.key = secKey;
+    site.className = `site no-drag ${sec.cls}`;
+    site.textContent = '';
+    site.append(icon(sec.icon));
+    if (sec.text) {
+      const span = document.createElement('span');
+      span.textContent = sec.text;
+      site.append(span);
+    }
+  }
+  site.title = sec.title;
+  site.setAttribute('aria-label', sec.title || 'Address bar');
+
+  star.classList.toggle('on', n.bookmarked);
+  star.title = n.bookmarked ? 'Edit bookmark' : 'Bookmark this page';
+  star.hidden = !/^(https?|file):/i.test(n.url);
+  zoomBtn.hidden = n.zoomPercent === 100;
+  zoomBtn.textContent = `${n.zoomPercent}%`;
+  zoomBtn.title = `Zoom ${n.zoomPercent}%. Click to reset.`;
+
+  const d = s.downloads;
+  dlBtn.classList.toggle('active', d.active > 0);
+  const circle = dlBtn.querySelector('circle') as SVGCircleElement;
+  const len = 2 * Math.PI * 12;
+  circle.style.strokeDasharray = String(len);
+  circle.style.strokeDashoffset = String(d.progress < 0 ? len * 0.75 : len * (1 - d.progress));
+  dlBtn.title = d.active > 0 ? `Downloads: ${d.active} in progress` : 'Downloads';
+}
+
+// ------------------------------------------------------------------ address bar
+
+let editing = false;
+let lastActiveId = -1;
+let suggestions: SuggestionsPayload = { items: [], selected: -1 };
+let typed = '';
+let inputTimer: ReturnType<typeof setTimeout> | null = null;
+
+address.addEventListener('focus', () => {
+  editing = true;
+  requestAnimationFrame(() => address.select());
+});
+address.addEventListener('blur', () => {
+  editing = false;
+  if (inputTimer) clearTimeout(inputTimer);
+  setTimeout(() => {
+    if (document.activeElement !== address) {
+      tb.send('omni:close');
+      suggestions = { items: [], selected: -1 };
+      if (state) address.value = state.nav.url;
+    }
+  }, 150);
+});
+address.addEventListener('input', () => {
+  typed = address.value;
+  suggestions.selected = -1;
+  if (inputTimer) clearTimeout(inputTimer);
+  // Debounced: one lookup per pause in typing.
+  inputTimer = setTimeout(() => tb.send('omni:input', { text: typed }), 60);
+});
+address.addEventListener('keydown', (e) => {
+  const items = suggestions.items;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (items.length === 0) return;
+    e.preventDefault();
+    const dir = e.key === 'ArrowDown' ? 1 : -1;
+    let i = suggestions.selected + dir;
+    if (i < -1) i = items.length - 1;
+    if (i >= items.length) i = -1;
+    suggestions.selected = i;
+    address.value = i === -1 ? typed : items[i]!.fill;
+    tb.send('omni:select', { index: i });
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    if (inputTimer) clearTimeout(inputTimer);
+    const newTab = isMac ? e.metaKey : e.ctrlKey || e.altKey;
+    if (suggestions.selected >= 0) tb.send('omni:pick', { index: suggestions.selected, newTab });
+    else tb.send('nav:go', { text: address.value, newTab });
+    suggestions = { items: [], selected: -1 };
+    editing = false;
+    address.blur();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    if (suggestions.items.length > 0) {
+      suggestions = { items: [], selected: -1 };
+      tb.send('omni:close');
+      address.value = typed;
+    } else {
+      address.value = state?.nav.url ?? '';
+      address.blur();
+      tb.send('ui:focus-content');
+    }
+  }
+});
+
+tb.on('omni:suggestions', (data) => {
+  const d = data as SuggestionsPayload;
+  if (document.activeElement !== address) return;
+  suggestions = { items: d.items, selected: -1 };
+});
+tb.on('ui:omnibox-done', () => {
+  suggestions = { items: [], selected: -1 };
+  editing = false;
+  address.blur();
+});
+tb.on('ui:focus-omnibox', () => {
+  address.focus();
+  address.select();
+});
+
+// ------------------------------------------------------------------ bookmarks bar
+
+let bmKey = '';
+function renderBookmarksBar(s: UiState): void {
+  bmBar.hidden = !s.showBookmarksBar;
+  if (!s.showBookmarksBar) return;
+  const key = JSON.stringify(s.bookmarksBar.map((b) => [b.id, b.title, b.favicon ? b.favicon.length : 0]));
+  if (key === bmKey) return;
+  bmKey = key;
+  bmBar.textContent = '';
+  if (s.bookmarksBar.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'bm-empty';
+    empty.textContent = 'Bookmarks you add appear here.';
+    bmBar.append(empty);
+    return;
+  }
+  for (const b of s.bookmarksBar) {
+    const btn = document.createElement('button');
+    btn.className = 'bm';
+    btn.title = `${b.title}\n${b.url}`;
+    if (b.favicon) {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = b.favicon;
+      btn.append(img);
+    } else {
+      btn.append(icon('globe'));
+    }
+    const span = document.createElement('span');
+    span.textContent = b.title || b.url;
+    btn.append(span);
+    btn.addEventListener('click', (e) => tb.send('bookmarkbar:open', { id: b.id, newTab: isMac ? e.metaKey : e.ctrlKey }));
+    btn.addEventListener('auxclick', (e) => {
+      if (e.button === 1) tb.send('bookmarkbar:open', { id: b.id, newTab: true });
+    });
+    bmBar.append(btn);
+  }
+}
+
+// ------------------------------------------------------------------ find bar
+
+let findTimer: ReturnType<typeof setTimeout> | null = null;
+function renderFind(s: UiState): void {
+  findbar.hidden = !s.find.open;
+  if (!s.find.open) return;
+  const q = findInput.value;
+  if (!q) {
+    findCount.textContent = '';
+    findCount.classList.remove('none');
+  } else if (s.find.matches === 0) {
+    findCount.textContent = 'No matches';
+    findCount.classList.add('none');
+  } else {
+    findCount.textContent = `${s.find.active} of ${s.find.matches}`;
+    findCount.classList.remove('none');
+  }
+}
+findInput.addEventListener('input', () => {
+  if (findTimer) clearTimeout(findTimer);
+  findTimer = setTimeout(() => tb.send('find:query', { text: findInput.value, forward: true, newSearch: true }), 80);
+});
+function findStep(forward: boolean): void {
+  if (findInput.value) tb.send('find:query', { text: findInput.value, forward, newSearch: false });
+}
+findInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    findStep(!e.shiftKey);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    tb.send('find:close');
+  }
+});
+$('find-next').addEventListener('click', () => findStep(true));
+$('find-prev').addEventListener('click', () => findStep(false));
+$('find-close').addEventListener('click', () => tb.send('find:close'));
+tb.on('ui:focus-find', (text) => {
+  if (typeof text === 'string' && text && !findInput.value) findInput.value = text;
+  findInput.focus();
+  findInput.select();
+  if (findInput.value) tb.send('find:query', { text: findInput.value, forward: true, newSearch: true });
+});
+tb.on('ui:find-step', (forward) => findStep(forward === true));
+
+// ------------------------------------------------------------------ state
+
+function render(s: UiState): void {
+  state = s;
+  isMac = s.platform === 'darwin';
+  document.body.className = `${s.platform}${s.private ? ' private' : ''}${s.fullscreen ? ' fullscreen' : ''}`;
+  const priv = $('private-label');
+  if (s.private && priv.hidden) {
+    priv.hidden = false;
+    priv.textContent = '';
+    priv.append(icon('mask'));
+    const t = document.createElement('span');
+    t.textContent = 'Private';
+    priv.append(t);
+    priv.title = 'Private window: history, cookies and site data are not saved after you close it.';
+  }
+  renderTabs(s);
+  renderToolbar(s);
+  renderBookmarksBar(s);
+  renderFind(s);
+  queueAnchors();
+}
+
+tb.on('ui:state', (d) => render(d as UiState));
+
+// Positions main needs to place overlay popups under the address bar.
+let anchorQueued = false;
+let lastAnchors = '';
+function queueAnchors(): void {
+  if (anchorQueued) return;
+  anchorQueued = true;
+  requestAnimationFrame(() => {
+    anchorQueued = false;
+    const r = (el: HTMLElement) => {
+      const b = el.getBoundingClientRect();
+      return { x: b.left, y: b.top, width: b.width, height: b.height };
+    };
+    const a = { omnibox: r($('omnibox')), site: r(site), star: r(star) };
+    const key = JSON.stringify(a);
+    if (key !== lastAnchors) {
+      lastAnchors = key;
+      tb.send('ui:anchors', a);
+    }
+  });
+}
+new ResizeObserver(queueAnchors).observe(document.body);
+
+document.body.className = isMac ? 'darwin' : 'win32';
+// Not in requestAnimationFrame: hidden windows get no frames, and main waits for this.
+tb.send('ui:ready');
+queueAnchors();

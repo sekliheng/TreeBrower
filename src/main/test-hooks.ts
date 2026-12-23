@@ -1,0 +1,134 @@
+// Hooks for automated tests (development builds only) and the benchmark mode
+// (TB_BENCH_OUT, also in release builds, so the benchmarks measure what ships).
+// The benchmark mode only reads process metrics and writes them to the given file.
+import { app, webContents } from 'electron';
+import { writeFileSync } from 'node:fs';
+import { ctx } from './context.ts';
+import { BrowserWindowCtl, allTabs, openWindow } from './window.ts';
+import { tabsByWebContents, type Tab } from './tab.ts';
+
+export interface MetricsSnapshot {
+  totalWorkingSetMB: number;
+  totalPrivateMB: number | null;
+  processes: { type: string; name?: string; workingSetMB: number; privateMB: number | null; cpu: number }[];
+  cpuPercentTotal: number;
+  webContentsCount: number;
+  mainHeapMB: number;
+}
+
+export function snapshot(): MetricsSnapshot {
+  const m = app.getAppMetrics();
+  const mb = (kb: number) => Math.round((kb / 1024) * 10) / 10;
+  const processes = m.map((p) => ({
+    type: p.type,
+    ...(p.name ? { name: p.name } : {}),
+    workingSetMB: mb(p.memory.workingSetSize),
+    privateMB: p.memory.privateBytes !== undefined ? mb(p.memory.privateBytes) : null,
+    cpu: Math.round(p.cpu.percentCPUUsage * 100) / 100,
+  }));
+  const priv = m.every((p) => p.memory.privateBytes !== undefined) ? m.reduce((s, p) => s + (p.memory.privateBytes ?? 0), 0) : null;
+  return {
+    totalWorkingSetMB: mb(m.reduce((s, p) => s + p.memory.workingSetSize, 0)),
+    totalPrivateMB: priv === null ? null : mb(priv),
+    processes,
+    cpuPercentTotal: Math.round(m.reduce((s, p) => s + p.cpu.percentCPUUsage, 0) * 100) / 100,
+    webContentsCount: webContents.getAllWebContents().length,
+    mainHeapMB: Math.round((process.memoryUsage().heapUsed / 1048576) * 10) / 10,
+  };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export function waitFor(cond: () => boolean, timeoutMs = 20_000, stepMs = 50): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const t0 = Date.now();
+    const tick = () => {
+      if (cond()) return resolve();
+      if (Date.now() - t0 > timeoutMs) return reject(new Error('waitFor timed out'));
+      setTimeout(tick, stepMs);
+    };
+    tick();
+  });
+}
+
+function firstWindow(): BrowserWindowCtl | null {
+  return [...BrowserWindowCtl.all.values()][0] ?? null;
+}
+
+async function waitStartup(): Promise<{ readyMs: number }> {
+  await waitFor(() => (firstWindow()?.uiReadyAt ?? 0) > 0, 30_000);
+  const w = firstWindow()!;
+  await waitFor(() => !w.active?.loading, 30_000);
+  return { readyMs: w.uiReadyAt };
+}
+
+async function openAndLoad(w: BrowserWindowCtl, url: string, activate: boolean): Promise<Tab> {
+  const t = w.openInNewTab(url, activate);
+  await waitFor(() => !!t.wc && !t.loading && t.wc.getURL() !== '', 30_000);
+  return t;
+}
+
+/** CPU % averaged over an idle period. The first call resets Chromium's sampling window. */
+async function idleCpu(ms: number): Promise<number> {
+  app.getAppMetrics();
+  await sleep(ms);
+  return app.getAppMetrics().reduce((s, p) => s + p.cpu.percentCPUUsage, 0);
+}
+
+async function runBench(out: string, startedAt: number): Promise<void> {
+  const spawnTs = Number(process.env.TB_SPAWN_TS || 0);
+  const scenario = process.env.TB_BENCH_SCENARIO || 'blank';
+  const settle = Number(process.env.TB_BENCH_SETTLE_MS || 8000);
+  const url = process.env.TB_BENCH_URL || '';
+  const result: Record<string, unknown> = { scenario, platform: process.platform, arch: process.arch, packaged: app.isPackaged, versions: { electron: process.versions.electron, chrome: process.versions.chrome } };
+  try {
+    const { readyMs } = await waitStartup();
+    const readyWall = performance.timeOrigin + readyMs;
+    result.mainStartToReadyMs = Math.round(readyWall - startedAt);
+    if (spawnTs) result.spawnToReadyMs = Math.round(readyWall - spawnTs);
+    const w = firstWindow()!;
+
+    if (scenario === 'blank' || scenario === 'restore') {
+      await sleep(settle);
+      result.tabs = allTabs().length;
+      result.awakeTabs = allTabs().filter((t) => t.view).length;
+      result.metrics = snapshot();
+      result.idleCpuPercent = Math.round((await idleCpu(10_000)) * 100) / 100;
+    } else if (scenario === 'sleep') {
+      const tabs: Tab[] = [];
+      for (let i = 0; i < 10; i++) tabs.push(await openAndLoad(w, `${url}?tab=${i}`, false));
+      await sleep(settle);
+      result.before = snapshot();
+      for (const t of tabs) t.lastActive = 0;
+      const slept = await ctx.sleep.check(Date.now());
+      await sleep(settle);
+      result.sleptTabs = slept;
+      result.after = snapshot();
+    } else if (scenario === 'leak') {
+      await sleep(settle);
+      result.before = snapshot();
+      for (let round = 0; round < 50; round++) {
+        const t = await openAndLoad(w, `${url}?leak=${round}`, true);
+        w.closeTab(t);
+      }
+      await sleep(settle);
+      result.after = snapshot();
+      result.liveTabs = allTabs().length;
+      result.trackedWebContents = tabsByWebContents.size;
+    }
+  } catch (e) {
+    result.error = String(e);
+  }
+  writeFileSync(out, JSON.stringify(result, null, 2));
+  app.quit();
+}
+
+export function installTestHooks(startedAt: number): void {
+  if (process.env.TB_TEST_HOOKS === '1' && !app.isPackaged) {
+    (globalThis as Record<string, unknown>).__tb = {
+      ctx, BrowserWindowCtl, openWindow, allTabs, snapshot, waitFor, tabsByWebContents, startedAt,
+    };
+  }
+  const out = process.env.TB_BENCH_OUT;
+  if (out) void runBench(out, startedAt);
+}

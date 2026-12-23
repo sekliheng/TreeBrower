@@ -1,0 +1,31 @@
+// Paths and build-time flags for the main process.
+import { app } from 'electron';
+import { join } from 'node:path';
+
+declare const __DEV__: boolean;
+
+/** True only for `npm run dev` builds. Release builds are compiled with __DEV__ = false. */
+export const IS_DEV: boolean = __DEV__;
+
+/** DevTools are never available in release builds; in dev builds only with TB_DEVTOOLS=1. */
+export const DEVTOOLS_ENABLED = IS_DEV && !app.isPackaged && process.env.TB_DEVTOOLS === '1';
+
+export const IS_MAC = process.platform === 'darwin';
+export const IS_WIN = process.platform === 'win32';
+
+/** dist/ directory: main, preload and renderer bundles live under it. */
+export const DIST_DIR = join(__dirname, '..');
+export const RENDERER_DIR = join(DIST_DIR, 'renderer');
+export const PRELOAD_UI = join(DIST_DIR, 'preload', 'ui.js');
+export const PRELOAD_PAGE = join(DIST_DIR, 'preload', 'page.js');
+
+export const UI_SESSION_PARTITION = 'treebrower-ui';
+export const WEB_SESSION_PARTITION = 'persist:web';
+
+/** Layout heights in CSS pixels; the UI's CSS uses the same numbers. */
+export const LAYOUT = {
+  tabStrip: 38,
+  toolbar: 40,
+  bookmarksBar: 30,
+  findBar: 38,
+} as const;
