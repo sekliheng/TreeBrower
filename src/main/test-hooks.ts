@@ -48,6 +48,20 @@ export function snapshot(): MetricsSnapshot {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** The main process's own memory: Electron's report (KB) and V8's breakdown, in MB. */
+async function mainMemory(): Promise<Record<string, number>> {
+  const info = await process.getProcessMemoryInfo();
+  const u = process.memoryUsage();
+  const mb = (b: number) => Math.round((b / 1048576) * 10) / 10;
+  return {
+    privateMB: Math.round((info.private / 1024) * 10) / 10,
+    residentMB: Math.round((info.residentSet / 1024) * 10) / 10,
+    heapUsedMB: mb(u.heapUsed),
+    externalMB: mb(u.external),
+    arrayBuffersMB: mb(u.arrayBuffers),
+  };
+}
+
 export function waitFor(cond: () => boolean, timeoutMs = 20_000, stepMs = 50): Promise<void> {
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
@@ -90,6 +104,9 @@ async function runBench(out: string, startedAt: number): Promise<void> {
   const settle = Number(process.env.TB_BENCH_SETTLE_MS || 8000);
   const url = process.env.TB_BENCH_URL || '';
   const result: Record<string, unknown> = { scenario, platform: process.platform, arch: process.arch, packaged: app.isPackaged, versions: { electron: process.versions.electron, chrome: process.versions.chrome } };
+  // Blocking off for the "ad blocker off" comparison (this run only, not saved).
+  if (process.env.TB_BENCH_ADBLOCK === 'off') ctx.adblock.setEnabled(false);
+  result.adblockMode = process.env.TB_BENCH_ADBLOCK || 'on';
   try {
     const { readyMs } = await waitStartup();
     const readyWall = performance.timeOrigin + readyMs;
@@ -102,6 +119,8 @@ async function runBench(out: string, startedAt: number): Promise<void> {
       result.tabs = allTabs().length;
       result.awakeTabs = allTabs().filter((t) => t.view).length;
       result.metrics = snapshot();
+      result.mainMemory = await mainMemory();
+      result.engineLoadMs = ctx.adblock.loadMs;
       result.idleCpuPercent = Math.round((await idleCpu(10_000)) * 100) / 100;
     } else if (scenario === 'sleep') {
       const tabs: Tab[] = [];
@@ -113,6 +132,45 @@ async function runBench(out: string, startedAt: number): Promise<void> {
       await sleep(settle);
       result.sleptTabs = slept;
       result.after = snapshot();
+    } else if (scenario === 'pageload') {
+      // Load the page 5 times in fresh tabs (one tab open at a time) and time each load.
+      const loads: number[] = [];
+      let prev: Tab | null = null;
+      for (let i = 0; i < 5; i++) {
+        const t0 = performance.now();
+        const t = await openAndLoad(w, `${url}?load=${i}`, true);
+        loads.push(Math.round(performance.now() - t0));
+        if (prev) w.closeTab(prev);
+        prev = t;
+      }
+      await sleep(settle);
+      result.loadMs = loads;
+      result.metrics = snapshot();
+      result.mainMemory = await mainMemory();
+      result.idleCpuPercent = Math.round((await idleCpu(10_000)) * 100) / 100;
+    } else if (scenario === 'adblock') {
+      // State of the ad blocker after startup, for the fresh-profile tests.
+      await waitFor(() => ctx.adblock.state !== 'loading', 10_000);
+      let t = w.active;
+      if (url) t = await openAndLoad(w, url, true);
+      await sleep(settle);
+      // Packaged-app check of the real update path (download, utility process, save).
+      if (process.env.TB_BENCH_FORCE_UPDATE === '1') {
+        const t0 = performance.now();
+        result.updateOk = await ctx.filterUpdater.check(true);
+        result.updateMs = Math.round(performance.now() - t0);
+        result.afterUpdate = snapshot();
+      }
+      await waitFor(() => ctx.filterUpdater.status !== 'updating', 30_000).catch(() => {});
+      result.adblock = {
+        state: ctx.adblock.state,
+        source: ctx.adblock.source,
+        cacheProblem: ctx.adblock.cacheProblem,
+        blocked: t?.adBlocked ?? -1,
+        url: t?.url ?? '',
+        update: ctx.filterUpdater.status,
+        updateError: ctx.filterUpdater.lastError,
+      };
     } else if (scenario === 'leak') {
       await sleep(settle);
       result.before = snapshot();

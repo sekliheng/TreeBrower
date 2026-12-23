@@ -1,7 +1,7 @@
 {
   "name": "treebrower",
   "productName": "TreeBrower",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "TreeBrower: a fast, minimal, secure Chromium browser",
   "main": "dist/main/main.js",
   "author": "TreeBrower",
@@ -16,6 +16,7 @@
     "test": "npm run typecheck && npm run test:unit && npm run build && npm run test:electron",
     "test:unit": "node --test --experimental-strip-types test/unit/*.test.ts",
     "test:electron": "electron --js-flags=--expose-gc test/electron/run.cjs",
+    "filters": "node --experimental-strip-types --no-warnings scripts/build-filters.ts",
     "bench": "node scripts/bench.mjs",
     "dist:mac": "npm run build && electron-builder --mac --arm64 --x64 --publish never",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never"
@@ -31,5 +32,10 @@
     "type": "git",
     "url": "https://github.com/sekliheng/TreeBrower.git"
   },
-  "homepage": "https://github.com/sekliheng/TreeBrower"
+  "homepage": "https://github.com/sekliheng/TreeBrower",
+  "dependencies": {
+    "@ghostery/adblocker": "2.20.3",
+    "@ghostery/adblocker-electron-preload": "2.20.3",
+    "tldts-experimental": "7.6.10"
+  }
 }

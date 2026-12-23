@@ -103,3 +103,14 @@ body.newtab { background: var(--bg); }
 .err p { line-height: 1.5; margin: 0 0 10px; }
 .err code { color: var(--text-muted); font-size: 12px; }
 .err .actions { display: flex; gap: 8px; margin-top: 20px; }
+
+/* Ad blocker settings */
+.allowed-list { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+.allowed-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.allowed-list li:last-child { border-bottom: 0; }
+.allowed-list .site { font-weight: 600; word-break: break-all; }
+.add-site { display: flex; gap: 8px; margin: 4px 0 8px; }
+.add-site .field { flex: 1; max-width: 320px; }
+.lists p { margin: 0 0 6px; }
+.warn { display: flex; align-items: center; gap: 6px; }
+.warn svg { color: var(--accent); flex: none; }

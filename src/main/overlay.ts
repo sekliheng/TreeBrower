@@ -23,6 +23,8 @@ export class Overlay {
   private queued: OverlayPayload | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   mode: OverlayPayload['mode'] | null = null;
+  /** Last popup closed by losing focus, so a click on its own button does not reopen it. */
+  private blurClosed: { mode: OverlayPayload['mode']; at: number } | null = null;
   private readonly owner: BrowserWindowCtl;
 
   constructor(owner: BrowserWindowCtl) {
@@ -63,8 +65,12 @@ export class Overlay {
       }
     });
     wc.on('blur', () => {
-      // The bookmark editor closes when focus leaves it; prompts stay until answered.
-      if (this.mode === 'bookmark') this.hide('bookmark');
+      // The bookmark editor and shield panel close when focus leaves them; prompts stay
+      // until answered.
+      if (this.mode === 'bookmark' || this.mode === 'shield') {
+        this.blurClosed = { mode: this.mode, at: Date.now() };
+        this.hide(this.mode);
+      }
     });
     wc.loadURL('treebrower://overlay/').catch(() => {});
     this.view = view;
@@ -107,6 +113,12 @@ export class Overlay {
       this.idleTimer = setTimeout(() => this.destroy(), IDLE_DESTROY_MS);
       this.idleTimer.unref?.();
     }
+  }
+
+  /** True if this popup just closed because focus moved (for example to its button). */
+  justClosed(mode: OverlayPayload['mode']): boolean {
+    const b = this.blurClosed;
+    return !!b && b.mode === mode && Date.now() - b.at < 400;
   }
 
   /** Keep above newly attached tab views. */

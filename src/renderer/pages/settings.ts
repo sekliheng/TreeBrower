@@ -1,7 +1,7 @@
 // Settings: search engine, homepage, theme, download folder, tab sleeping, bookmarks bar,
-// site permissions, clear browsing data and About.
+// ad blocker, site permissions, clear browsing data and About.
 import { tb, el, dangerButton, iconButton, icon, setTitleIcon } from './common.ts';
-import type { Settings, SitePermission } from '../../shared/types.ts';
+import type { AdblockInfo, Settings, SitePermission } from '../../shared/types.ts';
 
 interface SettingsData {
   settings: Settings;
@@ -136,6 +136,12 @@ function render(d: SettingsData): void {
     perfStatus,
   );
 
+  // Ad blocker
+  const adblock = card('Ad blocker', 'shield', 'adblock');
+  const adBody = el('div');
+  adblock.append(adBody);
+  void tb.invoke<AdblockInfo>('adblock:get').then((info) => renderAdblock(adBody, info, d.isPrivate));
+
   // Permissions
   const perms = card('Site permissions', 'lock');
   if (d.permissions.length === 0) {
@@ -238,16 +244,160 @@ function render(d: SettingsData): void {
   ab.append(logo, dlist);
   about.append(ab);
 
-  const page = [head, general, dl, perf, perms];
+  const page = [head, general, adblock, dl, perf, perms];
   if (!d.isPrivate) page.push(clear);
   page.push(about);
   root.replaceChildren(...page);
+  if (d.isPrivate) document.body.dataset.private = '1';
   if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
+}
+
+function when(ms: number): string {
+  if (!ms) return 'unknown';
+  return new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function renderAdblock(box: HTMLElement, a: AdblockInfo, isPrivate: boolean): void {
+  const status = el('div', 'status');
+  status.setAttribute('aria-live', 'polite');
+  const set = async (key: 'adblockEnabled' | 'adblockMode', value: unknown) => {
+    try {
+      await tb.invoke('settings:set', { key, value });
+    } catch {
+      status.textContent = 'That value is not valid.';
+      return;
+    }
+    const focused = document.activeElement instanceof HTMLInputElement ? document.activeElement.value + document.activeElement.type : '';
+    renderAdblock(box, await tb.invoke<AdblockInfo>('adblock:get'), isPrivate);
+    // Keep keyboard focus on the control that was just used.
+    for (const i of box.querySelectorAll('input')) if (i.value + i.type === focused) i.focus();
+    const st = box.querySelector('.status:last-child');
+    if (st) st.textContent = 'Saved.';
+  };
+
+  const onLabel = el('label', 'check');
+  const on = el('input');
+  on.type = 'checkbox';
+  on.checked = a.enabled;
+  on.addEventListener('change', () => void set('adblockEnabled', on.checked));
+  onLabel.append(on, document.createTextNode('Block ads and trackers'));
+
+  const mode = el('div', 'radio-group');
+  mode.setAttribute('role', 'radiogroup');
+  mode.setAttribute('aria-label', 'What to block');
+  for (const [v, t] of [['ads', 'Ads only'], ['ads-trackers', 'Ads and trackers']] as const) {
+    const lab = el('label');
+    const r = el('input');
+    r.type = 'radio';
+    r.name = 'adblock-mode';
+    r.value = v;
+    r.checked = a.mode === v;
+    r.disabled = !a.enabled;
+    r.addEventListener('change', () => void set('adblockMode', v));
+    lab.append(r, document.createTextNode(t));
+    mode.append(lab);
+  }
+
+  // Allowed sites
+  const list = el('div', 'allowed');
+  if (a.allowed.length === 0) {
+    list.append(el('p', 'muted', 'No sites. Use the shield button in the toolbar to turn blocking off for a site.'));
+  } else {
+    const ul = el('ul', 'allowed-list');
+    ul.setAttribute('aria-label', 'Sites where ads are allowed');
+    for (const site of a.allowed) {
+      const li = el('li');
+      const remove = dangerButton('Remove');
+      remove.setAttribute('aria-label', `Remove ${site}: block ads on it again`);
+      remove.addEventListener('click', async () => {
+        renderAdblock(box, await tb.invoke<AdblockInfo>('adblock:allow', { site, allowed: false }), isPrivate);
+      });
+      li.append(el('span', 'site', site), remove);
+      ul.append(li);
+    }
+    list.append(ul);
+  }
+  const addRow = el('form', 'add-site');
+  const input = el('input', 'field');
+  input.placeholder = 'example.com';
+  input.spellcheck = false;
+  input.setAttribute('aria-label', 'Site to allow ads on');
+  const add = iconButton('plus', 'Allow site');
+  add.type = 'submit';
+  const addStatus = el('div', 'status');
+  addStatus.setAttribute('aria-live', 'polite');
+  addRow.append(input, add);
+  addRow.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!input.value.trim()) return;
+    try {
+      renderAdblock(box, await tb.invoke<AdblockInfo>('adblock:allow', { site: input.value.trim(), allowed: true }), isPrivate);
+    } catch {
+      addStatus.textContent = 'That is not a website address.';
+    }
+  });
+
+  // Filter lists
+  const lists = el('div', 'lists');
+  const from = a.source === 'cache' ? 'downloaded update' : a.source === 'bundled' ? 'built into TreeBrower' : 'none';
+  const line = el('p', '', `Filter lists from ${when(a.listsTime)} (${from}).`);
+  lists.append(line);
+  if (a.engine === 'error') {
+    const p = el('p', 'warn');
+    p.append(icon('warning'), el('span', '', 'The filter lists could not be loaded. Pages are not being filtered.'));
+    lists.append(p);
+  }
+  if (a.cacheProblem) {
+    const p = el('p', 'warn');
+    p.append(icon('warning'), el('span', '', 'The saved filter lists were damaged or out of date, so the built-in lists are used until the next update.'));
+    lists.append(p);
+  }
+  const upd = el('div', 'radio-group');
+  const now = iconButton('reload', a.update === 'updating' ? 'Updating…' : 'Update now');
+  now.disabled = a.update === 'updating' || !a.enabled;
+  const updStatus = el('span', 'muted');
+  updStatus.setAttribute('aria-live', 'polite');
+  if (a.update === 'failed') {
+    updStatus.replaceChildren(icon('warning'), el('span', '', ` Update failed; the current lists are kept. ${a.updateError ?? ''}`));
+  } else if (a.update === 'updated') {
+    updStatus.textContent = 'Updated.';
+  } else if (a.lastAttempt) {
+    updStatus.textContent = `Last checked ${when(a.lastAttempt)}.`;
+  }
+  now.addEventListener('click', async () => {
+    now.disabled = true;
+    now.lastElementChild!.textContent = 'Updating…';
+    renderAdblock(box, await tb.invoke<AdblockInfo>('adblock:update'), isPrivate);
+  });
+  upd.append(now, updStatus);
+  lists.append(upd);
+
+  box.replaceChildren(
+    setting('Ad blocker', 'Blocks ad scripts, frames, images and popups, and hides the empty spaces they leave.', onLabel),
+    setting('What to block', 'Ads and trackers also blocks requests that follow you across sites.', mode),
+    setting('Allowed sites', isPrivate
+      ? 'Ads are not blocked on these sites or their subdomains. Sites you add here are saved, even in a private window.'
+      : 'Ads are not blocked on these sites or their subdomains.', list),
+    addRow,
+    addStatus,
+    setting('Filter lists', 'Updated automatically once a day in the background.', lists),
+    status,
+  );
 }
 
 async function load(): Promise<void> {
   render(await tb.invoke<SettingsData>('settings:get'));
 }
+
+// Refresh the ad blocker section when its state changes (update finished, shield used).
+tb.on('adblock:changed', () => {
+  const box = document.querySelector('#adblock > div');
+  if (!box) return;
+  void tb.invoke<AdblockInfo>('adblock:get').then((info) => {
+    const cur = document.querySelector('#adblock > div');
+    if (cur instanceof HTMLElement && !cur.contains(document.activeElement)) renderAdblock(cur, info, !!document.body.dataset.private);
+  });
+});
 
 window.addEventListener('hashchange', () => document.querySelector(location.hash)?.scrollIntoView());
 void load();

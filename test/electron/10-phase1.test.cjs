@@ -100,7 +100,11 @@ test('popups from pages open as tabs and keep their opener', async ({ tb, base, 
   const w = win();
   const t = await openLoaded(tb, w, `${base}/popup`);
   const before = w.tabs.length;
-  await t.wc.executeJavaScript("window.__w = window.open('/page?opened'); 1");
+  // After a click: the ad blocker blocks popups that no click or key press opened.
+  t.wc.sendInputEvent({ type: 'mouseDown', x: 20, y: 20, button: 'left', clickCount: 1 });
+  t.wc.sendInputEvent({ type: 'mouseUp', x: 20, y: 20, button: 'left', clickCount: 1 });
+  await sleep(50);
+  await t.wc.executeJavaScript("window.__w = window.open('/page?opened'); 1", true);
   await tb.waitFor(() => w.tabs.length === before + 1, 5000);
   const p = w.tabs.find((x) => x !== t && x.url.includes('opened')) || w.active;
   await loaded(tb, p, 'opened');

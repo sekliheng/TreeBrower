@@ -271,6 +271,24 @@ export class SiteSettingsStore {
     this.db.run("DELETE FROM site_settings WHERE key LIKE ? ESCAPE '\\'", `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
   }
 
+  /** Sites where the ad blocker is turned off (registrable domains). */
+  adblockAllowed(): string[] {
+    return this.db
+      .all<{ origin: string }>("SELECT origin FROM site_settings WHERE key = 'adblock:allow' ORDER BY origin")
+      .map((r) => r.origin);
+  }
+
+  setAdblockAllowed(site: string, allowed: boolean): void {
+    if (allowed) {
+      this.db.run(
+        "INSERT INTO site_settings (origin, key, value, updated) VALUES (?, 'adblock:allow', '1', ?) ON CONFLICT(origin, key) DO UPDATE SET updated = excluded.updated",
+        site, Date.now(),
+      );
+    } else {
+      this.db.run("DELETE FROM site_settings WHERE origin = ? AND key = 'adblock:allow'", site);
+    }
+  }
+
   permissions(): SitePermission[] {
     return this.db
       .all<{ origin: string; key: string; value: string }>(

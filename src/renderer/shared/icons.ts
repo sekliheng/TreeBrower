@@ -31,6 +31,8 @@ const PATHS: Record<string, string> = {
   zoom: '<circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3M5 7h4M7 5v4"/>',
   up: '<path d="m3.5 10 4.5-4.5 4.5 4.5"/>',
   down: '<path d="m3.5 6 4.5 4.5L12.5 6"/>',
+  shield: '<path d="M8 1.8 13 3.6v4.1c0 3.1-2.1 5.4-5 6.5-2.9-1.1-5-3.4-5-6.5V3.6z"/>',
+  'shield-off': '<path d="M8 1.8 13 3.6v4.1c0 3.1-2.1 5.4-5 6.5-2.9-1.1-5-3.4-5-6.5V3.6z"/><path d="m2 2 12 12"/>',
 };
 
 export type IconName = keyof typeof PATHS & string;

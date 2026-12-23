@@ -8,6 +8,8 @@ import type { DownloadManager } from './downloads.ts';
 import type { PermissionManager } from './permissions.ts';
 import type { SessionStore } from './session-store.ts';
 import type { SleepManager } from './sleep-manager.ts';
+import type { AdBlocker } from './adblock/adblock.ts';
+import type { FilterUpdater } from './adblock/updater.ts';
 
 export interface AppContext {
   db: Database;
@@ -21,6 +23,8 @@ export interface AppContext {
   permissions: PermissionManager;
   sessionStore: SessionStore;
   sleep: SleepManager;
+  adblock: AdBlocker;
+  filterUpdater: FilterUpdater;
   quitting: boolean;
 }
 

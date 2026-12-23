@@ -10,10 +10,11 @@ const INVOKE = new Set([
   'bookmarks:list', 'bookmarks:add', 'bookmarks:update', 'bookmarks:remove', 'bookmarks:move',
   'downloads:list', 'downloads:action', 'downloads:clear',
   'settings:get', 'settings:set', 'settings:pick-download-dir', 'perms:reset', 'data:clear',
+  'adblock:get', 'adblock:allow', 'adblock:update',
   'error:info',
 ]);
 
-const RECEIVE = new Set(['bookmarks:changed', 'downloads:changed', 'settings:changed', 'error:update']);
+const RECEIVE = new Set(['bookmarks:changed', 'downloads:changed', 'settings:changed', 'adblock:changed', 'error:update']);
 
 contextBridge.exposeInMainWorld('tb', {
   send(channel: string, payload?: unknown): void {

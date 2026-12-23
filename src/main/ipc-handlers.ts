@@ -9,7 +9,8 @@ import { rangeStart } from './db/stores.ts';
 import { SLEEP_CHOICES, SETTING_KEYS } from './settings.ts';
 import { SEARCH_ENGINES, getSearchEngine, internalPageOf } from '../shared/url.ts';
 import { v, webUrl } from '../shared/validate.ts';
-import type { ClearKind, ClearRange, PermissionKind } from '../shared/types.ts';
+import type { AdblockInfo, ClearKind, ClearRange, PermissionKind } from '../shared/types.ts';
+import { siteOfInput } from '../shared/site.ts';
 import type { Tab } from './tab.ts';
 
 const rect = v.obj({ x: v.num(-10000, 100000), y: v.num(-10000, 100000), width: v.num(0, 100000), height: v.num(0, 100000) });
@@ -74,7 +75,7 @@ export function notifyDownloadsChanged(): void {
 export function registerIpcHandlers(): void {
   // ------------------------------------------------------------ browser UI
   onMessage('ui:ready', ['ui'], none, (_i, c) => winOf(c)?.uiDidRender());
-  onMessage('ui:anchors', ['ui'], v.obj({ omnibox: rect, site: rect, star: rect }), (a, c) => winOf(c)?.setAnchors(a));
+  onMessage('ui:anchors', ['ui'], v.obj({ omnibox: rect, site: rect, star: rect, shield: rect }), (a, c) => winOf(c)?.setAnchors(a));
   onMessage('ui:focus-content', ['ui'], none, (_i, c) => winOf(c)?.active?.wc?.focus());
 
   onMessage('tab:new', ['ui'], none, (_i, c) => winOf(c)?.newTab());
@@ -162,7 +163,18 @@ export function registerIpcHandlers(): void {
     const w = winOf(c);
     if (!w) return;
     w.overlay.hide('bookmark');
+    w.overlay.hide('shield');
     w.active?.wc?.focus();
+  });
+
+  // ------------------------------------------------------------ ad blocker shield
+  onMessage('shield:open', ['ui'], none, (_i, c) => winOf(c)?.toggleShieldPanel());
+  onMessage('shield:set', ['overlay'], v.obj({ blocking: v.bool() }), ({ blocking }, c) => winOf(c)?.setShieldForSite(blocking));
+  onMessage('shield:settings', ['overlay'], none, (_i, c) => {
+    const w = winOf(c);
+    if (!w) return;
+    w.overlay.hide('shield');
+    openInternal(w, 'treebrower://settings/#adblock');
   });
 
   // ------------------------------------------------------------ internal pages
@@ -253,6 +265,18 @@ export function registerIpcHandlers(): void {
     if (!r.canceled && r.filePaths[0]) ctx.settings.set('downloadDir', r.filePaths[0]);
     return ctx.settings.all;
   });
+  onInvoke('adblock:get', ['settings'], none, () => adblockInfo());
+  onInvoke('adblock:allow', ['settings'], v.obj({ site: v.str(2048, 1), allowed: v.bool() }), ({ site, allowed }) => {
+    const s = siteOfInput(site);
+    if (!s) throw new Error('Not a website address');
+    // Changes made in Settings are saved, also from a private window.
+    ctx.adblock.setSiteAllowed(s, allowed, false);
+    return adblockInfo();
+  });
+  onInvoke('adblock:update', ['settings'], none, async () => {
+    await ctx.filterUpdater.check(true);
+    return adblockInfo();
+  });
   onInvoke('perms:reset', ['settings'], v.obj({ origin: v.str(2048), permission: v.oneOf(PERMS) }), ({ origin, permission }) => {
     ctx.permissions.reset(origin, permission as PermissionKind);
     return ctx.permissions.list();
@@ -272,6 +296,23 @@ export function registerIpcHandlers(): void {
   });
   onMessage('error:retry', ['error'], none, (_i, c) => callerTab(c.sender)?.reload());
   onMessage('error:back', ['error'], none, (_i, c) => callerTab(c.sender)?.goBack());
+}
+
+function adblockInfo(): AdblockInfo {
+  const b = ctx.adblock;
+  const u = ctx.filterUpdater;
+  return {
+    enabled: b.isEnabled,
+    mode: b.currentMode,
+    allowed: b.allowedSites(),
+    engine: b.state,
+    source: b.source,
+    listsTime: b.engineTime,
+    update: u.status,
+    updateError: u.lastError,
+    cacheProblem: b.cacheProblem,
+    lastAttempt: u.lastAttempt,
+  };
 }
 
 export async function clearBrowsingData(kinds: readonly ClearKind[], range: ClearRange): Promise<void> {

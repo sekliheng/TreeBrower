@@ -21,3 +21,10 @@ html, body { background: transparent; overflow: hidden; height: 100%; user-selec
 .panel .field { color: var(--text); font-size: 13px; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 .actions .left { margin-right: auto; }
+
+.switch-row { flex-direction: row !important; align-items: center; justify-content: space-between; gap: 12px; color: var(--text) !important; font-size: 13px !important; }
+.switch-row input { width: 34px; height: 20px; flex: none; accent-color: var(--accent-solid); }
+.shield-panel .status { font-weight: 600; }
+.shield-panel .muted { color: var(--text-muted); font-size: 12px; }
+.btn.link { background: none; border-color: transparent; color: var(--accent); padding-left: 0; }
+.btn.link:hover { text-decoration: underline; }

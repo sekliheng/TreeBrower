@@ -10,11 +10,12 @@ const SEND = new Set([
   'find:query', 'find:close',
   'bookmark:toggle', 'bookmarkbar:open', 'menu:main', 'page:show', 'zoom:reset',
   'perm:respond', 'bookmark:save', 'bookmark:remove', 'overlay:close',
+  'shield:open', 'shield:set', 'shield:settings',
 ]);
 
 const RECEIVE = new Set([
   'ui:state', 'ui:focus-omnibox', 'ui:omnibox-done', 'ui:focus-find', 'ui:find-step', 'omni:suggestions',
-  'overlay:show', 'overlay:hide',
+  'overlay:show', 'overlay:hide', 'ui:shield',
 ]);
 
 contextBridge.exposeInMainWorld('tb', {

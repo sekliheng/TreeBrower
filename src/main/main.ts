@@ -21,6 +21,10 @@ import {
 } from './window.ts';
 import { NEW_TAB_URL, parseInput } from '../shared/url.ts';
 import { installTestHooks } from './test-hooks.ts';
+import { AdBlocker } from './adblock/adblock.ts';
+import { FilterUpdater } from './adblock/updater.ts';
+import { addRequestHandlers } from './web-request.ts';
+import { sendToRole } from './ipc.ts';
 
 const startedAt = Date.now();
 
@@ -48,6 +52,10 @@ function start(): void {
   // No crash reports, metrics or component updates are sent anywhere.
   app.commandLine.appendSwitch('disable-breakpad');
   app.commandLine.appendSwitch('disable-component-update');
+  // Benchmark runs only: send the fake ad hosts of the local test page to the local server.
+  // Tests (unpackaged runs only) do the same for their local ad test pages.
+  const hostRules = (process.env.TB_BENCH_OUT && process.env.TB_BENCH_HOST_RULES) || (!app.isPackaged && process.env.TB_TEST_HOST_RULES) || '';
+  if (hostRules) app.commandLine.appendSwitch('host-resolver-rules', hostRules);
 
   // A plain Chrome user agent, without "Electron/x" or the app name, so sites work normally.
   app.userAgentFallback = app.userAgentFallback.replace(/\sElectron\/\S+/i, '').replace(/\streebrower\/\S+/i, '');
@@ -96,6 +104,14 @@ function configureWebSession(ses: Session, isPrivate: boolean): void {
   ses.setUserAgent(app.userAgentFallback);
   ctx.permissions.install(ses, isPrivate);
   ctx.downloads.install(ses, isPrivate);
+  // The one shared ad blocker engine; website sessions only, never the UI session.
+  addRequestHandlers(ses, ctx.adblock.handlersFor(isPrivate));
+  ctx.adblock.installPreload(ses);
+}
+
+function adblockChanged(): void {
+  for (const w of BrowserWindowCtl.all.values()) w.adStateChanged();
+  sendToRole('settings', 'adblock:changed', null);
 }
 
 let privateSession: Session | null = null;
@@ -115,6 +131,7 @@ function onLastPrivateWindowClosed(): void {
   privateSession = null;
   ctx.permissions.clearPrivate();
   ctx.downloads.clearPrivate();
+  ctx.adblock.clearPrivate();
   if (ses) {
     void ses.clearData().catch(() => {});
     void ses.clearCache().catch(() => {});
@@ -135,6 +152,8 @@ async function onReady(): Promise<void> {
     downloadDir: app.getPath('downloads'),
     sleepMinutes: 10,
     showBookmarksBar: false,
+    adblockEnabled: true,
+    adblockMode: 'ads-trackers',
   });
   nativeTheme.themeSource = settings.get('theme');
 
@@ -161,6 +180,22 @@ async function onReady(): Promise<void> {
     sessionStore: new SessionStore(userData),
     sleep: new SleepManager(allTabs, settings.get('sleepMinutes')),
   });
+  const adblockDir = join(userData, 'adblock');
+  ctx.adblock = new AdBlocker({
+    cacheDir: adblockDir,
+    mode: settings.get('adblockMode'),
+    enabled: settings.get('adblockEnabled'),
+    store: {
+      allowedSites: () => stores.site.adblockAllowed(),
+      setAllowed: (site, allowed) => stores.site.setAdblockAllowed(site, allowed),
+    },
+    hooks: {
+      stateChanged: adblockChanged,
+      countChanged: (tab) => tab.win.adCountChanged(tab),
+    },
+  });
+  ctx.adblock.registerIpc();
+  ctx.filterUpdater = new FilterUpdater(ctx.adblock, adblockDir, () => sendToRole('settings', 'adblock:changed', null));
   const webSession = session.fromPartition(WEB_SESSION_PARTITION);
   ctx.webSession = webSession;
   configureWebSession(webSession, false);
@@ -173,6 +208,8 @@ async function onReady(): Promise<void> {
   settings.on('change', (key, all) => {
     if (key === 'theme') nativeTheme.themeSource = all.theme;
     if (key === 'sleepMinutes') ctx.sleep.setSleepMinutes(all.sleepMinutes);
+    if (key === 'adblockEnabled') ctx.adblock.setEnabled(all.adblockEnabled);
+    if (key === 'adblockMode') ctx.adblock.setMode(all.adblockMode);
     if (key === 'showBookmarksBar') {
       for (const w of BrowserWindowCtl.all.values()) {
         w.layout();
@@ -192,6 +229,10 @@ async function onReady(): Promise<void> {
   } else {
     openWindow(argUrl ? { urls: [argUrl] } : {});
   }
+  // The window is already on its way; the engine loads alongside it. Website requests
+  // made before it is ready wait for it (see AdBlocker.handlersFor).
+  if (process.env.TB_BENCH_OUT && process.env.TB_BENCH_ADBLOCK === 'absent') ctx.adblock.runWithoutEngine();
+  else void ctx.adblock.load().then(() => ctx.filterUpdater.start());
   ctx.sleep.start();
 
   app.on('activate', () => {
@@ -211,6 +252,7 @@ app.on('before-quit', () => {
   if (windows) ctx.sessionStore.write(windows);
   ctx.quitting = true;
   ctx.sleep.stop();
+  ctx.filterUpdater?.stop();
 });
 
 app.on('will-quit', () => {

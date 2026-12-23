@@ -1,7 +1,7 @@
 // Browser UI: tab strip, toolbar, address bar, bookmarks bar and find bar.
 // Renders the state main sends; every action is a message back to main.
 import { icon } from '../shared/icons.ts';
-import type { SuggestionsPayload, TabInfo, UiState } from '../../shared/types.ts';
+import type { ShieldInfo, SuggestionsPayload, TabInfo, UiState } from '../../shared/types.ts';
 
 interface TbApi {
   send(channel: string, payload?: unknown): void;
@@ -20,6 +20,8 @@ const fwdBtn = $<HTMLButtonElement>('forward');
 const reloadBtn = $<HTMLButtonElement>('reload');
 const loadbar = $('loadbar');
 const dlBtn = $<HTMLButtonElement>('downloads');
+const shieldBtn = $<HTMLButtonElement>('shield');
+const shieldCount = shieldBtn.querySelector('.count') as HTMLElement;
 const bmBar = $('bookmarksbar');
 const findbar = $('findbar');
 const findInput = $<HTMLInputElement>('find-input');
@@ -276,6 +278,8 @@ function renderToolbar(s: UiState): void {
   zoomBtn.textContent = `${n.zoomPercent}%`;
   zoomBtn.title = `Zoom ${n.zoomPercent}%. Click to reset.`;
 
+  renderShield(n.shield);
+
   const d = s.downloads;
   dlBtn.classList.toggle('active', d.active > 0);
   const circle = dlBtn.querySelector('circle') as SVGCircleElement;
@@ -284,6 +288,42 @@ function renderToolbar(s: UiState): void {
   circle.style.strokeDashoffset = String(d.progress < 0 ? len * 0.75 : len * (1 - d.progress));
   dlBtn.title = d.active > 0 ? `Downloads: ${d.active} in progress` : 'Downloads';
 }
+
+// ------------------------------------------------------------------ ad blocker shield
+
+const SHIELD_LOOK = {
+  on: { icon: 'shield', label: (n: number) => `Ad blocker on. ${n === 1 ? '1 item' : `${n} items`} blocked on this page.` },
+  'off-site': { icon: 'shield-off', label: () => 'Ad blocker off for this site.' },
+  off: { icon: 'shield-off', label: () => 'Ad blocker turned off.' },
+  error: { icon: 'warning', label: () => 'Ad blocker could not load. Pages are not being filtered.' },
+} as const;
+
+function renderShield(sh: ShieldInfo): void {
+  shieldBtn.hidden = sh.state === 'none';
+  if (sh.state === 'none') return;
+  const look = SHIELD_LOOK[sh.state];
+  if (shieldBtn.dataset.state !== sh.state) {
+    shieldBtn.dataset.state = sh.state;
+    shieldBtn.className = `icon-btn shield ${sh.state}`;
+    shieldBtn.querySelector('svg')?.remove();
+    shieldBtn.prepend(icon(look.icon));
+  }
+  shieldCount.textContent = sh.state === 'on' && sh.blocked > 0 ? (sh.blocked > 999 ? '999+' : String(sh.blocked)) : '';
+  const label = look.label(sh.blocked);
+  shieldBtn.title = label;
+  shieldBtn.setAttribute('aria-label', `${label} Open ad blocker panel.`);
+}
+
+shieldBtn.addEventListener('click', () => tb.send('shield:open'));
+// Count updates for the active tab, sent at most 4 times a second.
+tb.on('ui:shield', (d) => {
+  const m = d as { tabId: number; shield: ShieldInfo };
+  if (!state || m.tabId !== state.activeId) return;
+  state.nav.shield = m.shield;
+  const wasHidden = shieldBtn.hidden;
+  renderShield(m.shield);
+  if (wasHidden !== shieldBtn.hidden) queueAnchors();
+});
 
 // ------------------------------------------------------------------ address bar
 
@@ -487,7 +527,7 @@ function queueAnchors(): void {
       const b = el.getBoundingClientRect();
       return { x: b.left, y: b.top, width: b.width, height: b.height };
     };
-    const a = { omnibox: r($('omnibox')), site: r(site), star: r(star) };
+    const a = { omnibox: r($('omnibox')), site: r(site), star: r(star), shield: r(shieldBtn) };
     const key = JSON.stringify(a);
     if (key !== lastAnchors) {
       lastAnchors = key;

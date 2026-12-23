@@ -22,6 +22,24 @@ export interface NavInfo {
   security: Security;
   bookmarked: boolean;
   zoomPercent: number;
+  shield: ShieldInfo;
+}
+
+/**
+ * The ad blocker shield for the active tab. none: not a web page. on: blocking. off-site:
+ * turned off for this site. off: turned off everywhere. error: the engine failed to load.
+ */
+export type ShieldState = 'none' | 'on' | 'off-site' | 'off' | 'error';
+
+export interface ShieldInfo {
+  state: ShieldState;
+  /** Requests and popups blocked on this page since it loaded. */
+  blocked: number;
+  site: string | null;
+}
+
+export interface ShieldPayload extends ShieldInfo {
+  private: boolean;
 }
 
 export interface DownloadSummary {
@@ -81,7 +99,8 @@ export interface BookmarkEditPayload {
 export type OverlayPayload =
   | { mode: 'suggestions'; data: SuggestionsPayload }
   | { mode: 'permission'; data: PermissionPrompt }
-  | { mode: 'bookmark'; data: BookmarkEditPayload };
+  | { mode: 'bookmark'; data: BookmarkEditPayload }
+  | { mode: 'shield'; data: ShieldPayload };
 
 export interface HistoryRow {
   id: number;
@@ -123,6 +142,25 @@ export interface Settings {
   /** Minutes in the background before a tab sleeps. 0 means never. */
   sleepMinutes: number;
   showBookmarksBar: boolean;
+  adblockEnabled: boolean;
+  adblockMode: AdblockMode;
+}
+
+export type AdblockMode = 'ads' | 'ads-trackers';
+
+/** What the ad blocker section of Settings shows. */
+export interface AdblockInfo {
+  enabled: boolean;
+  mode: AdblockMode;
+  allowed: string[];
+  engine: 'loading' | 'ready' | 'error';
+  source: 'cache' | 'bundled' | null;
+  /** When the lists in use were compiled (ms since epoch; 0 if unknown). */
+  listsTime: number;
+  update: 'idle' | 'updating' | 'failed' | 'updated';
+  updateError: string | null;
+  cacheProblem: string | null;
+  lastAttempt: number;
 }
 
 export type PermissionKind = 'camera' | 'microphone' | 'geolocation' | 'notifications';

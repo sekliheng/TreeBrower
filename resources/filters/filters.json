@@ -1,0 +1,120 @@
+{
+  "builtAt": "2026-12-23T13:42:55.427Z",
+  "library": "@ghostery/adblocker 2.20.3",
+  "modes": {
+    "ads": {
+      "file": "ads.bin",
+      "bytes": 4446905,
+      "sha256": "addcf4ff8e23a4f72f7db0098fcb33b07e45ae5dbcc4e08a93f13913aadc6d9c",
+      "networkFilters": 60349,
+      "cosmeticFilters": 36560,
+      "lists": [
+        {
+          "path": "easylist/easylist.txt",
+          "sha256": "318f849794a94697"
+        },
+        {
+          "path": "ublock-origin/badware.txt",
+          "sha256": "00b6e789c148541d"
+        },
+        {
+          "path": "ublock-origin/filters-2020.txt",
+          "sha256": "589dba6de1d45f9b"
+        },
+        {
+          "path": "ublock-origin/filters-2021.txt",
+          "sha256": "95178374dc83e09c"
+        },
+        {
+          "path": "ublock-origin/filters-2022.txt",
+          "sha256": "2d04863c46844e34"
+        },
+        {
+          "path": "ublock-origin/filters-2023.txt",
+          "sha256": "e57280ddc43de90f"
+        },
+        {
+          "path": "ublock-origin/filters-2024.txt",
+          "sha256": "61c6370caf313fe1"
+        },
+        {
+          "path": "ublock-origin/filters.txt",
+          "sha256": "f64eb22a4421a081"
+        },
+        {
+          "path": "ublock-origin/quick-fixes.txt",
+          "sha256": "61d766e66cf971d4"
+        },
+        {
+          "path": "ublock-origin/resource-abuse.txt",
+          "sha256": "a7f06a353f79141a"
+        },
+        {
+          "path": "ublock-origin/unbreak.txt",
+          "sha256": "d06b9a46309f8d25"
+        }
+      ]
+    },
+    "ads-trackers": {
+      "file": "ads-trackers.bin",
+      "bytes": 6760757,
+      "sha256": "c9307fe5ddc3926a80513c8769cbade291b0645c8ecce64c748c49c50f5e99f9",
+      "networkFilters": 116807,
+      "cosmeticFilters": 36883,
+      "lists": [
+        {
+          "path": "easylist/easylist.txt",
+          "sha256": "318f849794a94697"
+        },
+        {
+          "path": "ublock-origin/badware.txt",
+          "sha256": "00b6e789c148541d"
+        },
+        {
+          "path": "ublock-origin/filters-2020.txt",
+          "sha256": "589dba6de1d45f9b"
+        },
+        {
+          "path": "ublock-origin/filters-2021.txt",
+          "sha256": "95178374dc83e09c"
+        },
+        {
+          "path": "ublock-origin/filters-2022.txt",
+          "sha256": "2d04863c46844e34"
+        },
+        {
+          "path": "ublock-origin/filters-2023.txt",
+          "sha256": "e57280ddc43de90f"
+        },
+        {
+          "path": "ublock-origin/filters-2024.txt",
+          "sha256": "61c6370caf313fe1"
+        },
+        {
+          "path": "ublock-origin/filters.txt",
+          "sha256": "f64eb22a4421a081"
+        },
+        {
+          "path": "ublock-origin/quick-fixes.txt",
+          "sha256": "61d766e66cf971d4"
+        },
+        {
+          "path": "ublock-origin/resource-abuse.txt",
+          "sha256": "a7f06a353f79141a"
+        },
+        {
+          "path": "ublock-origin/unbreak.txt",
+          "sha256": "d06b9a46309f8d25"
+        },
+        {
+          "path": "easylist/easyprivacy.txt",
+          "sha256": "d0b04edb90a4e9ef"
+        },
+        {
+          "path": "ublock-origin/privacy.txt",
+          "sha256": "62d173cbfa87251b"
+        }
+      ]
+    }
+  }
+}

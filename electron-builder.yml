@@ -9,6 +9,8 @@ files:
   - dist/**
   - package.json
   - "!dist/**/*.map"
+  # Everything is bundled into dist/ by esbuild; no node_modules are shipped.
+  - "!node_modules/**"
 asar: true
 compression: maximum
 # Only the locales TreeBrower needs; Chromium ships ~55 otherwise.

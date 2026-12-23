@@ -58,6 +58,9 @@ let nextTabId = 1;
 /** webContents id to tab, for permission and download lookups. */
 export const tabsByWebContents = new Map<number, Tab>();
 
+/** Input that gives a page permission to open a popup, as Chromium's user activation does. */
+const ACTIVATING_INPUT = new Set(['mouseDown', 'mouseUp', 'rawKeyDown', 'keyDown', 'char', 'touchEnd', 'gestureTap']);
+
 export interface TabOptions {
   url?: string;
   /** Restore from a saved tab without loading it (lazy restore). */
@@ -90,6 +93,14 @@ export class Tab {
   zoomFactor = 1;
   /** Navigation history, scroll and favicon kept while the tab has no view. */
   saved: SavedTab | null = null;
+  /** Ad blocker: requests and popups blocked on the current page (memory only). */
+  adBlocked = 0;
+  /** The top-level address the ad blocker decides by, set as soon as navigation starts. */
+  adTopUrl = '';
+  /** Last click, tap or key press in the page, for the popup rule. */
+  lastUserInput = 0;
+  /** Set on a popup tab until its first navigation, which is checked against the filters. */
+  popupOpener: { tab: Tab; url: string } | null = null;
 
   private certErrorUrl: string | null = null;
   private crossBack: CrossKindHistory | null = null;
@@ -226,6 +237,9 @@ export class Tab {
     }
     this.view = null;
     this.kind = null;
+    this.adBlocked = 0;
+    this.adTopUrl = '';
+    this.popupOpener = null;
     this.audible = false;
     this.loading = false;
     this.capturing = false;
@@ -256,13 +270,23 @@ export class Tab {
     });
     this.on(wc, 'did-stop-loading', () => {
       this.loading = false;
+      this.adTopUrl = '';
       this.win.tabChanged(this);
     });
 
     this.on(wc, 'did-start-navigation', (e: ElectronEvent<{ isMainFrame: boolean; isSameDocument: boolean; url: string }>) => {
       if (!e.isMainFrame || e.isSameDocument) return;
       if (this.error && this.error.kind !== 'crash') this.hideError();
+      // A new page: the ad blocker decides by its address, and the shield count restarts.
+      this.adTopUrl = e.url;
+      ctx.adblock.resetCount(this);
     });
+
+    if (kind === 'web') {
+      this.on(wc, 'input-event', (_e: unknown, input: Electron.InputEvent) => {
+        if (ACTIVATING_INPUT.has(input.type)) this.lastUserInput = Date.now();
+      });
+    }
 
     this.on(wc, 'did-navigate', (_e: unknown, url: string) => this.onCommitted(wc, url, false));
     this.on(wc, 'did-navigate-in-page', (_e: unknown, url: string, isMainFrame: boolean) => {
@@ -332,6 +356,8 @@ export class Tab {
     const isVisit = !sameDocument || url !== this.lastCommittedUrl;
     this.lastCommittedUrl = url;
     this.url = url;
+    // Committed: from now on the tab's own address is what the ad blocker decides by.
+    this.adTopUrl = '';
     if (!sameDocument) {
       this.capturing = false;
       this.crashed = false;

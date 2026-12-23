@@ -15,7 +15,7 @@ npm run bench           # node scripts/bench.mjs --runs 5
 |---|---|
 | Machine | Apple M2, 8 cores, 8 GB RAM |
 | OS | macOS (Darwin 27.3.0), arm64 |
-| Build | TreeBrower 1.0.0, `TreeBrower-1.0.0-mac-arm64` (ad-hoc signed release build) |
+| Build | TreeBrower 1.0.0 and 1.1.0, `mac-arm64` (ad-hoc signed release build) |
 | Engine | Electron 45.8.2, Chromium 156.0.8078.159 |
 | Date | 2026-12-23 |
 
@@ -64,6 +64,34 @@ Each sleeping tab's renderer process exits, which freed about 785 MB here.
 | After 50 tabs opened and closed | 5 | 2 | 6.8 MB | 467.2 MB |
 
 Every webContents and renderer process is released. Memory comes back to within 6 MB of the start. The integration test (`npm run test:electron`) asserts the same thing on every run: total memory within 60 MB, main heap within 10 MB, and no leftover webContents or processes.
+
+## Ad and tracker blocker (1.1.0)
+
+Measured on the same machine with a packaged release build. Three builds of the same code were compared in alternating order, three runs each:
+
+- **absent**: no engine is loaded at all (the 1.0.0 behaviour, `TB_BENCH_ADBLOCK=absent`).
+- **on**: the default, "Ads and trackers" mode with the bundled engine.
+- **off**: the engine is loaded but blocking is switched off in Settings.
+
+The ad-heavy page is a local test article (`scripts/bench.mjs`, `pageload` step) that loads scripts, frames and images from real ad and tracker hosts, mapped to the local server so the runs need no internet. Each cell is the median of 3 runs; the individual runs are in parentheses.
+
+| Measurement | absent | on | off | Target | Met? |
+|---|---|---|---|---|---|
+| Startup to usable window, warm | 595 ms (595, 942, 529) | 979 ms (506, 1279, 979) | 991 ms (1148, 991, 479) | < 200 ms added | **Not shown** (see below) |
+| Main process, private memory, blank tab | 49.6 MB | 61.8 MB | 62.6 MB | < 60 MB added | Yes (+12.2 MB) |
+| Main process, private memory, ad page | 68.9 MB | 71.8 MB | 78.3 MB | | |
+| Ad page: total memory (working sets) | 1150.6 MB (1150.6, 1156.8, 677.4) | **747.2 MB** (773.7, 719.5, 747.2) | 1024.1 MB (1024.1, 671.0, 1187.4) | lower with blocking on | Yes |
+| Ad page: processes | 14 | **9** | 14 | | |
+| Ad page: load time, median of the run's loads | 228 ms | **161 ms** | 220 ms | | |
+| Ad page: idle CPU, all processes, 10 s | 1.48 % | **0.2 %** | 1.91 % | | |
+
+The engine itself, measured in the packaged app (`engineLoadMs`, 5 launches): reading, checking and decoding the bundled 6.4 MB engine takes **84–123 ms** on the main process, after the window has been created. A compiled engine is about 6.4 MB of external memory; the rest of the main-process increase is the library code and the cosmetic and request bookkeeping.
+
+A filter update from the real list servers, in the packaged app, took 2083 ms end to end (download, compile in a utility process, check, atomic save). Later launches loaded the saved engine instead of the bundled one.
+
+### Startup: not shown to be within 200 ms
+
+The medians differ by about 380 ms, but the runs overlap completely: the fastest "on" run (506 ms) and the fastest "off" run (479 ms) are faster than two of the three "absent" runs. The machine had 6.5 of 7 GB swap in use during these runs, which is enough to explain one slow launch in three. The engine loads after the window is opened, so it can't delay window creation itself, but its 84–123 ms of decoding runs on the main process while the browser UI is rendering, so it can add to "usable window" when the main process is the bottleneck. Measuring this properly needs a quiet machine and more runs.
 
 ## Targets that were not met
 

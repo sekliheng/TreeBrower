@@ -1,6 +1,6 @@
 // Overlay popups: address-bar suggestions, permission prompts and the bookmark editor.
 import { icon, type IconName } from '../shared/icons.ts';
-import type { BookmarkEditPayload, OverlayPayload, PermissionPrompt, SuggestionsPayload } from '../../shared/types.ts';
+import type { BookmarkEditPayload, OverlayPayload, PermissionPrompt, ShieldPayload, SuggestionsPayload } from '../../shared/types.ts';
 
 interface TbApi {
   send(channel: string, payload?: unknown): void;
@@ -92,15 +92,73 @@ function renderBookmark(b: BookmarkEditPayload): void {
   requestAnimationFrame(() => { name.focus(); name.select(); });
 }
 
+// The ad blocker panel. Count updates arrive while it is open, so it is built once and
+// then updated in place, keeping keyboard focus where it is.
+let shieldUi: { root: HTMLElement; status: HTMLElement; sw: HTMLInputElement; swLabel: HTMLElement; note: HTMLElement; h: HTMLElement } | null = null;
+
+function shieldStatus(p: ShieldPayload): string {
+  switch (p.state) {
+    case 'on': return p.blocked === 1 ? '1 ad or tracker blocked on this page.' : `${p.blocked} ads and trackers blocked on this page.`;
+    case 'off-site': return 'Blocking is off for this site. Ads and trackers are allowed here.';
+    case 'off': return 'The ad blocker is turned off for all sites. Turn it on in ad blocker settings.';
+    case 'error': return 'The filter lists could not be loaded, so pages are not being filtered.';
+    default: return '';
+  }
+}
+
+function renderShield(p: ShieldPayload): void {
+  if (!shieldUi || !card.contains(shieldUi.root)) {
+    const root = el('div', 'panel shield-panel');
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-label', 'Ad blocker');
+    const h = el('h2');
+    const status = el('p', 'status');
+    status.setAttribute('aria-live', 'polite');
+    const row = el('label', 'switch-row');
+    const swLabel = el('span');
+    const sw = el('input');
+    sw.type = 'checkbox';
+    sw.setAttribute('role', 'switch');
+    row.append(swLabel, sw);
+    sw.addEventListener('change', () => tb.send('shield:set', { blocking: sw.checked }));
+    const note = el('p', 'muted');
+    const actions = el('div', 'actions');
+    const settings = el('button', 'btn link left', 'Ad blocker settings');
+    settings.addEventListener('click', () => tb.send('shield:settings'));
+    const done = el('button', 'btn', 'Done');
+    done.addEventListener('click', () => tb.send('overlay:close'));
+    actions.append(settings, done);
+    root.append(h, status, row, note, actions);
+    root.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); tb.send('overlay:close'); }
+    });
+    card.replaceChildren(root);
+    shieldUi = { root, status, sw, swLabel, note, h };
+    requestAnimationFrame(() => sw.focus());
+  }
+  const u = shieldUi;
+  u.h.replaceChildren(icon(p.state === 'error' ? 'warning' : p.state === 'on' ? 'shield' : 'shield-off'), el('span', '', 'Ad blocker'));
+  u.status.textContent = shieldStatus(p);
+  u.swLabel.textContent = `Block ads and trackers on ${p.site ?? 'this site'}`;
+  u.sw.checked = p.state === 'on' || p.state === 'error';
+  u.sw.disabled = p.state === 'off' || p.state === 'error';
+  u.note.textContent = p.private
+    ? 'In a private window this choice is forgotten when you close it. Changing it reloads the page.'
+    : 'Applies to all pages of this site. Changing it reloads the page.';
+}
+
 tb.on('overlay:show', (data) => {
   const p = data as OverlayPayload;
+  if (p.mode !== 'shield') shieldUi = null;
   if (p.mode === 'suggestions') renderSuggestions(p.data);
   else if (p.mode === 'permission') renderPermission(p.data);
+  else if (p.mode === 'shield') renderShield(p.data);
   else renderBookmark(p.data);
   card.hidden = false;
 });
 
 tb.on('overlay:hide', () => {
+  shieldUi = null;
   card.hidden = true;
   card.replaceChildren();
 });

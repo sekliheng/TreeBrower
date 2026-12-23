@@ -14,6 +14,14 @@ process.env.TB_TEST_HOOKS = '1';
 process.env.TB_NO_RESTORE = '1';
 process.env.TB_HIDDEN = process.env.TB_SHOW === '1' ? '0' : '1';
 process.env.TB_QUIT_ON_CLOSE = '0';
+// Ad blocker tests: test sites and real ad hosts resolve to a local server on this port,
+// filter list updates come from it, and no update runs on its own during the tests.
+const adserver = require('./adserver.cjs');
+const AD_PORT = 20000 + Math.floor(Math.random() * 40000);
+process.env.TB_TEST_HOST_RULES = adserver.hostRules(AD_PORT);
+process.env.TB_ADBLOCK_LIST_BASE = `http://127.0.0.1:${AD_PORT}/lists`;
+process.env.TB_ADBLOCK_MIN_FILTERS = '2';
+process.env.TB_ADBLOCK_UPDATE_DELAY_MS = String(24 * 3600 * 1000);
 require(path.join(root, 'dist/main/main.js'));
 
 const tests = [];
@@ -65,10 +73,11 @@ app.whenReady().then(async () => {
     app.exit(1);
   });
   const srv = await startServer();
+  const ad = await adserver.start(AD_PORT);
   const base = `http://127.0.0.1:${srv.address().port}`;
   const tb = globalThis.__tb;
   await tb.waitFor(() => tb.BrowserWindowCtl.all.size > 0 && [...tb.BrowserWindowCtl.all.values()][0].uiReadyAt > 0, 30000);
-  const ctx = { tb, base, win: () => [...tb.BrowserWindowCtl.all.values()][0], sleep: (ms) => new Promise((r) => setTimeout(r, ms)), assert };
+  const ctx = { tb, base, ad, win: () => [...tb.BrowserWindowCtl.all.values()][0], sleep: (ms) => new Promise((r) => setTimeout(r, ms)), assert };
   let failed = 0;
   console.log(`TAP version 13\n1..${tests.length}`);
   for (const [i, t] of tests.entries()) {
@@ -83,6 +92,7 @@ app.whenReady().then(async () => {
   }
   console.log(`# pass ${tests.length - failed}\n# fail ${failed}`);
   srv.close();
+  ad.srv.close();
   // On Windows the app still holds files in its profile open; leaving the temp folder
   // behind must never keep the test run from exiting.
   try {

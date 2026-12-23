@@ -6,6 +6,7 @@ A small, fast desktop web browser for macOS and Windows. It runs on the Chromium
 
 - One tab row, one toolbar row, red accents on calm neutral surfaces, light and dark themes
 - Tabs that go to sleep in the background and wake with their scroll position and back history
+- A built-in ad and tracker blocker that works offline from the first launch
 - No accounts, sync, extensions, telemetry, AI features or developer tools
 
 ## Download
@@ -40,6 +41,7 @@ See [Code signing](#code-signing) to remove these warnings.
 | Session restore | Tabs come back after quit or crash; only the active tab loads at startup |
 | Settings | Search engine, homepage, light/dark/system theme, download folder, tab sleep time, clear browsing data |
 | Site permissions | Camera, microphone, location and notifications are asked for per site, and the answer is remembered |
+| Ad and tracker blocker | Blocks ad scripts, frames, images, tracking requests and ad popups; hides empty ad spaces; shield button with a per-page count and a per-site switch; "Ads only" or "Ads and trackers" mode; allowed-sites list; daily filter updates |
 | Basics | Fullscreen video, printing, right-click menu (back, reload, copy, paste, open link in new tab, save image) |
 
 ### Keyboard shortcuts
@@ -64,7 +66,7 @@ Cmd on macOS, Ctrl on Windows.
 
 ## Security model
 
-- **Websites** run in their own session (`persist:web`) with `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false` and `webSecurity: true`. They have no preload script, so there is no IPC bridge for them to reach.
+- **Websites** run in their own session (`persist:web`) with `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false` and `webSecurity: true`. Their only preload script is the ad blocker's, which runs in the isolated preload world and exposes nothing to the page; see [Ad and tracker blocker](#ad-and-tracker-blocker).
 - **The browser UI and TreeBrower's own pages** (new tab, history, bookmarks, downloads, settings, error pages) use a separate in-memory session. They are served from the `treebrower://` scheme, which exists only in that session, so websites cannot load or navigate to them. Their network requests are cancelled, and every response carries a strict Content Security Policy (`default-src 'none'; script-src 'self'; …`).
 - **Every IPC message is checked in the main process.** The sender must be a registered TreeBrower view, the message must come from its main frame and from the expected `treebrower://<page>` origin, and the page's role must be allowed to use that channel. Every input is then validated against a schema. See `src/main/ipc.ts` and `src/main/ipc-handlers.ts`.
 - **Permissions are denied by default.** Camera, microphone, location and notifications prompt the user. USB, HID and serial devices are always denied.
@@ -74,6 +76,62 @@ Cmd on macOS, Ctrl on Windows.
 - **Hardened release build:** the release Electron binary has its fuses set: RunAsNode, `NODE_OPTIONS` and `--inspect` are disabled; the app loads only from its own `app.asar`; and that archive's integrity is checked.
 - **Privacy:** no client certificates are sent automatically, no crash reports or metrics are uploaded, and Chromium component updates are off.
 - **No forced shortcuts:** site isolation and the sandbox stay on, and TreeBrower does not use `--single-process`.
+
+## Ad and tracker blocker
+
+TreeBrower blocks ads and trackers with [Ghostery's adblocker engine](https://github.com/ghostery/adblocker) (`@ghostery/adblocker`) and the EasyList, EasyPrivacy and uBlock Origin filter lists. It is on by default.
+
+**What it does**
+
+- **Network blocking:** ad and tracker scripts, frames, images and requests are cancelled before they leave the browser. Some are answered with a harmless stand-in (for example an empty script), as uBlock Origin does.
+- **Empty ad spaces** are hidden with the lists' cosmetic filters.
+- **Popups:** a popup is blocked if the page opened it without a click or key press in the last 5 seconds (Chromium uses the same window), or if its address matches the filters. A blank popup is checked again when it first navigates. Login and payment popups that open after a click keep working. A Cmd/Ctrl-click or middle-click on a link always opens the tab.
+- **Shield button** in the toolbar:
+
+  | State | Look |
+  |---|---|
+  | On | red shield and the number of items blocked on this page |
+  | Off for this site | gray shield with a slash |
+  | Turned off everywhere | gray shield with a slash |
+  | Lists could not load | warning icon |
+
+  Each state also has its own label for screen readers. Its panel has a switch for the current site and a link to the settings.
+- **Settings → Ad blocker:** global on/off; "Ads only" or "Ads and trackers" mode; the list of allowed sites, with add and remove; when the lists were compiled; and an **Update now** button.
+
+**How decisions are made**
+
+- **By the page you are on:** the browser decides by the site of the top-level page, not by the domain of the ad request. The page itself is never blocked.
+- **One switch covers a whole site:** a site is its registrable domain from the public suffix list, so turning blocking off on `news.example.co.uk` covers every `*.example.co.uk` page. Changing the switch reloads the page.
+- **Private windows** use the blocker and the saved allowed sites. Sites you allow inside a private window are kept in memory only, and forgotten when the last private window closes.
+- **Sleeping tabs** are protected when they wake, because blocking belongs to the website session, not to the tab.
+- **The count** is kept in memory per tab and starts again on every page load. Nothing about blocked requests is stored.
+
+**How it is built** (`src/main/adblock/`)
+
+- **One engine**, in the main process, is shared by every normal and private website session. It is never attached to the browser UI session.
+- **One request handler per session.** Electron keeps only one `webRequest` listener per event, so all request handling goes through `src/main/web-request.ts`, which runs each feature's handler in order.
+- **The preload** (`src/preload/adblock.ts`) is Ghostery's cosmetic-filter script plus a user-activation signal. Main answers it only for a web tab's own main frame. It ignores the URL the page sends and uses the frame's real URL, checks and caps every message, and limits each page to 20 calls a second.
+- **Startup:** the first window does not wait for the engine. The prebuilt engine loads next to it in about 16 ms. Website requests made before it is ready wait for it, for at most 3 seconds. If it cannot load, browsing continues without blocking and the shield shows the warning.
+
+**Filter lists and updates**
+
+- **Works offline from the first launch:** prebuilt engines are bundled (`resources/filters/`, made with `npm run filters`).
+- **Updates:** a background update runs about 5 minutes after startup, at most once a day.
+  - Downloads use HTTPS only, through a separate in-memory session with no cookies, no cache and no referrer, and the user agent `TreeBrower`. No user data is sent.
+  - The lists are compiled in a utility process, so the main process is never blocked.
+  - The new engine is checked: format version, checksum, enough filters, known ad scripts blocked, and an ordinary script allowed.
+  - It is then written to a temporary file, flushed and renamed into place, and only then used.
+  - If any step fails, the working lists are kept.
+- **Saved engine:** it lives in the user data folder (`adblock/engine-<mode>.bin`), so later launches load it without parsing lists. If it is damaged or from another library version, the bundled engine is used, and the bad file is deleted.
+
+| List | Mode | License |
+|---|---|---|
+| EasyList | both | GPLv3 or CC BY-SA 3.0 (dual) |
+| uBlock filters, badware, quick fixes, resource abuse, unbreak | both | GPLv3 |
+| EasyPrivacy | Ads and trackers | GPLv3 or CC BY-SA 3.0 (dual) |
+| uBlock filters – Privacy | Ads and trackers | GPLv3 |
+
+The lists come from Ghostery's mirror (`raw.githubusercontent.com/ghostery/adblocker/…/assets`), the set the library is tested with. Peter Lowe's list, part of the library's default set, is not used.
 
 ## Memory and speed
 
@@ -102,23 +160,39 @@ src/
     permissions.ts      per-site permission prompts and storage
     downloads.ts        download manager
     protocol.ts         treebrower:// scheme with CSP headers
-    overlay.ts          popup view for suggestions, permission prompts, bookmark editor
+    overlay.ts          popup view for suggestions, permission prompts, bookmark editor, shield panel
+    web-request.ts      the single webRequest pipeline per website session
+    adblock/            ad blocker: engine and decisions (adblock.ts), lists and checks (lists.ts),
+                        updates (updater.ts, update-worker.ts), preload message checks (messages.ts)
     menu.ts, shortcuts.ts, commands.ts, omnibox.ts, favicon.ts, settings.ts
     db/                 SQLite schema, batched writes, history/bookmarks/settings stores
     test-hooks.ts       benchmark mode and development-only test hooks
   shared/       pure code used by main, renderer and tests (URL parsing, sleep rules, session format)
-  preload/      ui.ts (browser UI and overlay), page.ts (internal pages); fixed channel lists
+  preload/      ui.ts (browser UI and overlay), page.ts (internal pages); fixed channel lists;
+                adblock.ts (cosmetic filtering for web pages; exposes nothing)
   renderer/     ui/ (tab strip + toolbar), overlay/, pages/ (internal pages), shared/ (theme.css, icons)
 test/
   unit/         node:test – URL parsing, history, session restore, tab sleep rules
   electron/     integration tests inside the real app, including the 50-tab leak test
-scripts/        build.mjs (esbuild), bench.mjs (benchmarks against the packaged app)
+resources/filters/  prebuilt ad blocker engines bundled with the app, and the list versions
+scripts/        build.mjs (esbuild), bench.mjs (benchmarks against the packaged app),
+                build-filters.ts (rebuilds resources/filters)
 build/          app icons and logo (used as-is)
 ```
 
 ### Runtime dependencies
 
-None. Everything comes with Electron (including SQLite, through `node:sqlite`). Development dependencies are only `electron`, `electron-builder`, `esbuild`, `typescript` and `@types/node`.
+SQLite comes with Electron, through `node:sqlite`. The only runtime dependencies are for the ad blocker. All of them are bundled into `dist/` by esbuild, so no `node_modules` folder ships:
+
+| Package | Why |
+|---|---|
+| `@ghostery/adblocker` (MPL-2.0) | The filter engine: parses the lists, matches requests, gives cosmetic filters |
+| `@ghostery/adblocker-electron-preload` (MPL-2.0) | Its cosmetic-filter script for web pages |
+| `tldts-experimental` (MIT) | Public suffix list, for the per-site switch (the engine uses it too) |
+
+`@ghostery/adblocker-electron` is not used. Its session helper replaces any other `webRequest` listener and registers IPC handlers that do not check the sender. It also finds its preload in `node_modules` at run time, which a bundled app does not have. TreeBrower uses the engine and preload packages it is built from, behind its own checked handlers.
+
+Development dependencies are only `electron`, `electron-builder`, `esbuild`, `typescript` and `@types/node`.
 
 ## Setup and development
 
@@ -141,10 +215,33 @@ npm test               # typecheck, unit tests, release build, Electron integrat
 npm run test:unit      # fast: URL parsing, history, session restore, sleep rules
 npm run test:electron  # inside Electron: security, tabs, history, downloads, restore after
                        # kill -9, sleeping tabs, the 50-tab leak test, permissions,
-                       # private windows, certificate errors
+                       # private windows, certificate errors, the ad blocker
 ```
 
 The integration tests start local HTTP and HTTPS servers and need no internet connection.
+
+- **Ad blocker tests** map real ad network hostnames and test sites to a local server, so the real bundled filter lists apply. They cover:
+  - blocking, cosmetic hiding, both modes and the global switch;
+  - the per-site switch across subdomains under `co.uk`;
+  - private windows and sleeping tabs;
+  - popup rules and the shield panel;
+  - the first page at startup;
+  - offline first launch;
+  - a damaged or wrong-version saved engine;
+  - failed, invalid and good updates.
+- **Popup tests** can't move a real mouse in a hidden test window, so they send the click through the browser's input path and press the button from script.
+
+### Ad blocker manual checklist
+
+Run these on a packaged build. Check that the shield count changes and that nothing on the page breaks.
+
+- [ ] **News site** (for example theguardian.com, cnn.com): ads gone, no large empty gaps, article and images load, the count goes up. Turn the site off in the shield: the page reloads with ads, and the shield is gray with a slash.
+- [ ] **YouTube:** home page and video playback work; seeking and fullscreen work.
+- [ ] **Google login** (accounts.google.com, or "Sign in with Google" on another site): the sign-in popup opens after the click and the login completes.
+- [ ] **Shopping checkout** (for example a store with PayPal or Stripe): the cart works, the payment popup or frame opens after the click, and the payment page loads.
+- [ ] **Online video** (for example vimeo.com, a news video): plays and goes fullscreen; pre-roll ads are skipped or blocked.
+- [ ] **Private window:** blocking works. Allowing a site there is forgotten after closing all private windows.
+- [ ] **Settings → Ad blocker:** switch modes, add and remove an allowed site, **Update now** (shows the time, or a failure with the reason).
 
 ### Benchmarks
 
@@ -204,8 +301,29 @@ Also keep electron-builder current (`npm install --save-dev --save-exact electro
 - **Clearing site data:** cookies, site data and cache can only be cleared for all time, not by time range. History and the download list can be cleared by range.
 - **Tabs in multiple windows:** tabs cannot be dragged from one window into another.
 - **HTTP authentication:** sites that need HTTP Basic or Digest authentication are not supported; the login request is cancelled.
+- **Ad blocker:**
+  - **No popup filters:** Ghostery's engine has no `$popup` filter type. Popups are matched the way an ad frame at the same address would be, so a few list-specific popup rules are not applied. An ad you deliberately click opens if its address is not on the lists.
+  - **No HTML filtering:** response bodies cannot be rewritten in Electron, so `##^` HTML filters are not used.
+  - **Cosmetic filters apply to the top frame only**, as in Ghostery's Electron integration. Ad frames are blocked at the network level instead.
+  - **Assistive technology in cross-site frames:** clicks and key presses always count as user activation, also through screen readers in the top frame. An action made only through assistive technology inside a cross-site frame might not, so a popup from it can be blocked. Turning the site off in the shield fixes it.
+  - **Counter after a download link:** a download link resets the counter like a new page does.
+  - **Proxy settings:** updates use the system proxy through Electron's network stack, but proxy authentication is not supported (as for websites).
 - **Shared memory counting:** memory totals from `app.getAppMetrics()` add up each process's working set. On macOS that counts shared system frameworks once per process. See BENCHMARKS.md.
 
 ## License
 
-No license has been chosen for TreeBrower yet; all rights are reserved by the author. Bundled third-party software keeps its own licenses: Electron (MIT; `LICENSE.electron.txt` in the app) and Chromium (`LICENSES.chromium.html` in the app).
+No license has been chosen for TreeBrower yet; all rights are reserved by the author. Bundled third-party software keeps its own licenses:
+
+- **Electron** (MIT; `LICENSE.electron.txt` in the app) and **Chromium** (`LICENSES.chromium.html` in the app).
+- **Ad blocker libraries:**
+  - `@ghostery/adblocker`, `@ghostery/adblocker-electron-preload`, `@ghostery/adblocker-extended-selectors`, `@ghostery/url-parser` and `@remusao/*` are under the **Mozilla Public License 2.0**.
+  - `tldts-experimental` is under the **MIT** license.
+  - MPL-2.0 is a file-level license: those files stay under the MPL, and their source code is available from npm and <https://github.com/ghostery/adblocker>.
+- **Filter lists** compiled into `resources/filters/*.bin`:
+  - EasyList and EasyPrivacy are dual licensed under **GPLv3** and **CC BY-SA 3.0** (<https://easylist.to/pages/licence.html>).
+  - uBlock Origin's lists are **GPLv3** (<https://github.com/uBlockOrigin/uAssets>).
+  - The lists' sources and versions are recorded in `resources/filters/filters.json`.
+
+`npm run build` writes `dist/THIRD-PARTY-NOTICES.txt`, which ships inside the app. It lists every bundled package, where to get its source, and its license text, plus the filter-list notices.
+
+If you publish TreeBrower under a license of your own, check that it is compatible with shipping these GPL and CC BY-SA filter lists.

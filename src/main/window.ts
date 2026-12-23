@@ -38,7 +38,11 @@ export interface Anchors {
   omnibox: Rect;
   site: Rect;
   star: Rect;
+  shield: Rect;
 }
+
+/** Shield count updates reach the toolbar at most 4 times a second. */
+const SHIELD_UPDATE_MS = 250;
 
 let nextWindowId = 1;
 
@@ -72,6 +76,7 @@ export class BrowserWindowCtl {
   private suggestions: Suggestion[] = [];
   private readonly privateZoom = new Map<string, number>();
   private showTimer: ReturnType<typeof setTimeout> | null = null;
+  private shieldTimer: ReturnType<typeof setTimeout> | null = null;
   readonly createdAt = performance.now();
   uiReadyAt = 0;
 
@@ -214,6 +219,8 @@ export class BrowserWindowCtl {
     this.isClosed = true;
     this.closing = true;
     if (this.showTimer) clearTimeout(this.showTimer);
+    if (this.shieldTimer) clearTimeout(this.shieldTimer);
+    this.shieldTimer = null;
     for (const t of this.tabs) {
       ctx.permissions.cancelForTab(t);
       t.destroy();
@@ -372,6 +379,7 @@ export class BrowserWindowCtl {
     this.findOpen = false;
     this.findResult = { active: 0, matches: 0 };
     this.overlay.hide('bookmark');
+    this.overlay.hide('shield');
     this.hideSuggestions();
     this.showActiveTab();
     this.showPermissionPrompt();
@@ -476,6 +484,11 @@ export class BrowserWindowCtl {
       void openExternalWithConfirm(this.win, url, opener.url);
       return { action: 'deny' };
     }
+    // Ad blocker popup rules. A background tab comes only from a Cmd/Ctrl-click or a middle
+    // click on a link, an explicit choice; window.open() and target=_blank are checked.
+    const explicit = details.disposition === 'background-tab';
+    if (!explicit && !ctx.adblock.allowPopup(opener, url)) return { action: 'deny' };
+    const checkOnNavigate = !explicit && scheme !== 'http' && scheme !== 'https';
     return {
       action: 'allow',
       outlivesOpener: true,
@@ -496,6 +509,8 @@ export class BrowserWindowCtl {
         const idx = this.tabs.indexOf(opener) + 1;
         const wc = (options as { webContents?: WebContents }).webContents ?? new WebContentsView({ webPreferences: { ...options.webPreferences, session: this.webSession } }).webContents;
         const tab = this.addTab({ webContents: wc, index: idx, activate: !background });
+        // A blank popup gets its address later; its first navigation is checked then.
+        if (checkOnNavigate) tab.popupOpener = { tab: opener, url: opener.url };
         return tab.wc!;
       },
     };
@@ -558,6 +573,7 @@ export class BrowserWindowCtl {
         security: t?.security ?? 'none',
         bookmarked: !!url && bookmarks.some((b) => b.url === url),
         zoomPercent: Math.round((t?.zoomFactor ?? 1) * 100),
+        shield: ctx.adblock.shieldFor(t),
       },
       showBookmarksBar: ctx.settings.get('showBookmarksBar'),
       bookmarksBar: ctx.settings.get('showBookmarksBar')
@@ -636,6 +652,59 @@ export class BrowserWindowCtl {
     const a = this.anchors?.site ?? { x: 120, y: LAYOUT.tabStrip + 4, width: 24, height: 32 };
     const bounds = { x: Math.max(4, a.x - 8), y: a.y + a.height, width: 360, height: 156 };
     this.overlay.show({ mode: 'permission', data: prompt }, bounds);
+  }
+
+  // ---------------------------------------------------------------- ad blocker shield
+
+  /** The blocked count of a tab changed; the toolbar hears about the active tab only. */
+  adCountChanged(tab: Tab): void {
+    if (tab !== this.active || this.shieldTimer || this.isClosed) return;
+    this.shieldTimer = setTimeout(() => {
+      this.shieldTimer = null;
+      this.sendShield();
+    }, SHIELD_UPDATE_MS);
+  }
+
+  /** Engine state, on/off or allowed sites changed. */
+  adStateChanged(): void {
+    this.scheduleState();
+    this.sendShield();
+  }
+
+  private sendShield(): void {
+    if (this.isClosed || !this.uiReady) return;
+    const t = this.active;
+    const shield = ctx.adblock.shieldFor(t);
+    sendTo(this.ui.webContents, 'ui:shield', { tabId: t?.id ?? -1, shield });
+    if (this.overlay.mode === 'shield') {
+      if (shield.state === 'none') this.overlay.hide('shield');
+      else this.overlay.update({ mode: 'shield', data: { ...shield, private: this.isPrivate } });
+    }
+  }
+
+  toggleShieldPanel(): void {
+    if (this.overlay.mode === 'shield') {
+      this.overlay.hide('shield');
+      return;
+    }
+    if (this.overlay.justClosed('shield')) return;
+    const shield = ctx.adblock.shieldFor(this.active);
+    const a = this.anchors?.shield;
+    if (shield.state === 'none' || !a) return;
+    this.hideSuggestions();
+    const { width } = this.win.getContentBounds();
+    const w = 320;
+    const bounds = { x: Math.min(width - w - 4, Math.max(4, a.x + a.width - w + 8)), y: a.y + a.height, width: w, height: 214 };
+    this.overlay.show({ mode: 'shield', data: { ...shield, private: this.isPrivate } }, bounds, true);
+  }
+
+  /** The panel's per-site switch: turns blocking on or off for the site, then reloads. */
+  setShieldForSite(blocking: boolean): void {
+    const t = this.active;
+    const shield = ctx.adblock.shieldFor(t);
+    if (!t || !shield.site) return;
+    ctx.adblock.setSiteAllowed(shield.site, !blocking, this.isPrivate);
+    t.reload();
   }
 
   // ---------------------------------------------------------------- bookmarks
