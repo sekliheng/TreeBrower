@@ -1,0 +1,125 @@
+name: Build, test and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (arm64 + x64)
+            os: macos-latest
+            target: mac
+          - name: Windows (x64)
+            os: windows-latest
+            target: win
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      HAS_MAC_CERT: ${{ secrets.MAC_CSC_LINK != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Build (release bundle)
+        run: npm run build
+
+      - name: Integration tests (Electron)
+        run: npx electron --js-flags=--expose-gc test/electron/run.cjs
+
+      # ---- macOS packaging: ad-hoc signed by default, Developer ID + notarization when secrets exist.
+      - name: Package (macOS, ad-hoc signed)
+        if: matrix.target == 'mac' && env.HAS_MAC_CERT != 'true'
+        run: npx electron-builder --mac --arm64 --x64 --publish never
+
+      - name: Package (macOS, Developer ID signed and notarized)
+        if: matrix.target == 'mac' && env.HAS_MAC_CERT == 'true'
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: >
+          npx electron-builder --mac --arm64 --x64 --publish never
+          -c.mac.identity="${{ secrets.MAC_SIGN_IDENTITY }}"
+          -c.mac.hardenedRuntime=true
+          -c.mac.notarize=true
+
+      # ---- Windows packaging: signed automatically when WIN_CSC_LINK is set.
+      - name: Package (Windows)
+        if: matrix.target == 'win'
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: npx electron-builder --win --x64 --publish never
+
+      - name: Benchmark the packaged app
+        run: node scripts/bench.mjs --runs 3 --out bench-${{ matrix.target }}.json
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.target }}
+          path: |
+            release/*.dmg
+            release/*.exe
+            release/*.blockmap
+          if-no-files-found: error
+
+      - name: Upload benchmark
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.target }}
+          path: bench-${{ matrix.target }}.json
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          files=$(find artifacts -type f \( -name '*.dmg' -o -name '*.exe' -o -name '*.blockmap' -o -name 'bench-*.json' \))
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $files --clobber
+          else
+            gh release create "$TAG" $files --title "TreeBrower ${TAG#v}" --notes-file RELEASE_NOTES.md
+          fi

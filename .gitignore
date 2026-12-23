@@ -4,3 +4,5 @@ release/
 .DS_Store
 *.log
 .tb-test-*/
+bench-*.json
+bench-results.json

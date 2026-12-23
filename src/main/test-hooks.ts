@@ -10,7 +10,7 @@ import { tabsByWebContents, type Tab } from './tab.ts';
 export interface MetricsSnapshot {
   totalWorkingSetMB: number;
   totalPrivateMB: number | null;
-  processes: { type: string; name?: string; workingSetMB: number; privateMB: number | null; cpu: number }[];
+  processes: { pid: number; type: string; name?: string; workingSetMB: number; privateMB: number | null; cpu: number; views: string[] }[];
   cpuPercentTotal: number;
   webContentsCount: number;
   mainHeapMB: number;
@@ -19,7 +19,16 @@ export interface MetricsSnapshot {
 export function snapshot(): MetricsSnapshot {
   const m = app.getAppMetrics();
   const mb = (kb: number) => Math.round((kb / 1024) * 10) / 10;
+  // Which views each renderer hosts: 'ui', 'internal' (TreeBrower pages) or 'web'.
+  const views = new Map<number, string[]>();
+  for (const wc of webContents.getAllWebContents()) {
+    const kind = wc.getURL().startsWith('treebrower://ui') ? 'ui' : wc.session === ctx.uiSession ? 'internal' : 'web';
+    const pid = wc.getOSProcessId();
+    views.set(pid, [...(views.get(pid) ?? []), kind]);
+  }
   const processes = m.map((p) => ({
+    pid: p.pid,
+    views: views.get(p.pid) ?? [],
     type: p.type,
     ...(p.name ? { name: p.name } : {}),
     workingSetMB: mb(p.memory.workingSetSize),

@@ -5,7 +5,7 @@
   "description": "TreeBrower: a fast, minimal, secure Chromium browser",
   "main": "dist/main/main.js",
   "author": "TreeBrower",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "private": true,
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -13,10 +13,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "npm run build && electron .",
     "dev": "npm run build:dev && electron .",
-    "test": "npm run build && node --test --experimental-strip-types test/unit/*.test.ts && npm run test:electron",
+    "test": "npm run typecheck && npm run test:unit && npm run build && npm run test:electron",
     "test:unit": "node --test --experimental-strip-types test/unit/*.test.ts",
-    "test:electron": "electron test/electron/run.cjs",
-    "bench": "npm run build && electron test/electron/bench.mjs",
+    "test:electron": "electron --js-flags=--expose-gc test/electron/run.cjs",
+    "bench": "node scripts/bench.mjs",
     "dist:mac": "npm run build && electron-builder --mac --arm64 --x64 --publish never",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never"
   },
@@ -26,5 +26,10 @@
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sekliheng/TreeBrower.git"
+  },
+  "homepage": "https://github.com/sekliheng/TreeBrower"
 }

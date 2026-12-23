@@ -1,8 +1,6 @@
 const path = require('node:path');
 const fs = require('node:fs');
-const os = require('node:os');
 const https = require('node:https');
-const { execFileSync } = require('node:child_process');
 const { nativeTheme } = require('electron');
 const { loaded, openLoaded } = require('./helpers.cjs');
 
@@ -94,9 +92,9 @@ test('private window: in-memory session, no history, nothing kept after close', 
 });
 
 test('certificate errors show an error page and are never bypassed', async ({ tb, win, sleep, assert }) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-cert-'));
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(dir, 'k.pem'), '-out', path.join(dir, 'c.pem'), '-days', '1', '-subj', '/CN=localhost'], { stdio: 'ignore' });
-  const srv = https.createServer({ key: fs.readFileSync(path.join(dir, 'k.pem')), cert: fs.readFileSync(path.join(dir, 'c.pem')) }, (_q, r) => r.end('<title>should not load</title>secret'));
+  // A committed self-signed test certificate (test/fixtures): any untrusted certificate must fail.
+  const fx = path.join(__dirname, '..', 'fixtures');
+  const srv = https.createServer({ key: fs.readFileSync(path.join(fx, 'selfsigned-key.pem')), cert: fs.readFileSync(path.join(fx, 'selfsigned-cert.pem')) }, (_q, r) => r.end('<title>should not load</title>secret'));
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const w = win();
   const t = w.newTab();
@@ -112,5 +110,4 @@ test('certificate errors show an error page and are never bypassed', async ({ tb
   assert.equal(/should not load|secret/.test(await t.wc.executeJavaScript('document.documentElement.innerText').catch(() => '')), false);
   w.closeTab(t);
   srv.close();
-  fs.rmSync(dir, { recursive: true, force: true });
 });

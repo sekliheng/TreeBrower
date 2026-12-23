@@ -1,0 +1,60 @@
+appId: com.treebrower.app
+productName: TreeBrower
+copyright: Copyright © 2026 TreeBrower
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - package.json
+  - "!dist/**/*.map"
+asar: true
+compression: maximum
+# Only the locales TreeBrower needs; Chromium ships ~55 otherwise.
+electronLanguages:
+  - en-US
+  - en-GB
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  loadBrowserProcessSpecificV8Snapshot: false
+  grantFileProtocolExtraPrivileges: false
+mac:
+  category: public.app-category.productivity
+  icon: build/icon.icns
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  # Hardened runtime is for notarized Developer ID builds; the signed CI path turns it on.
+  hardenedRuntime: false
+  # Ad-hoc signed ("-") unless a Developer ID is configured; see README "Code signing".
+  identity: "-"
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSCameraUsageDescription: Websites you allow can use your camera.
+    NSMicrophoneUsageDescription: Websites you allow can use your microphone.
+    NSLocationUsageDescription: Websites you allow can use your location.
+dmg:
+  title: TreeBrower ${version}
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: TreeBrower
+  uninstallDisplayName: TreeBrower
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+publish: null
