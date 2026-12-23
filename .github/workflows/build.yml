@@ -32,9 +32,9 @@ jobs:
     env:
       HAS_MAC_CERT: ${{ secrets.MAC_CSC_LINK != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -52,6 +52,7 @@ jobs:
         run: npm run build
 
       - name: Integration tests (Electron)
+        timeout-minutes: 20
         run: npx electron --js-flags=--expose-gc test/electron/run.cjs
 
       # ---- macOS packaging: ad-hoc signed by default, Developer ID + notarization when secrets exist.
@@ -82,10 +83,11 @@ jobs:
         run: npx electron-builder --win --x64 --publish never
 
       - name: Benchmark the packaged app
+        timeout-minutes: 30
         run: node scripts/bench.mjs --runs 3 --out bench-${{ matrix.target }}.json
 
       - name: Upload installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.target }}
           path: |
@@ -95,7 +97,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload benchmark
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bench-${{ matrix.target }}
           path: bench-${{ matrix.target }}.json
@@ -108,8 +110,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Create or update release

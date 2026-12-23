@@ -59,6 +59,11 @@ function startServer() {
 }
 
 app.whenReady().then(async () => {
+  // Any error outside a test still ends the run with a failure instead of hanging.
+  process.on('unhandledRejection', (e) => {
+    console.log(`not ok - unhandled error: ${String(e && e.stack || e).split('\n')[0]}`);
+    app.exit(1);
+  });
   const srv = await startServer();
   const base = `http://127.0.0.1:${srv.address().port}`;
   const tb = globalThis.__tb;
@@ -78,6 +83,12 @@ app.whenReady().then(async () => {
   }
   console.log(`# pass ${tests.length - failed}\n# fail ${failed}`);
   srv.close();
-  fs.rmSync(profile, { recursive: true, force: true });
+  // On Windows the app still holds files in its profile open; leaving the temp folder
+  // behind must never keep the test run from exiting.
+  try {
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+  } catch (e) {
+    console.log(`# could not remove the test profile (${e.code}); leaving it`);
+  }
   app.exit(failed ? 1 : 0);
 });

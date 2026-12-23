@@ -74,6 +74,14 @@ const median = (xs) => {
   return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 };
 const fresh = () => mkdtempSync(join(tmpdir(), 'tb-bench-'));
+// A just-exited app can hold a file for a moment on Windows; a leftover temp folder is fine.
+function removeProfile(dir) {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {
+    /* left in the temp folder */
+  }
+}
 const results = {
   date: new Date().toISOString(),
   machine: { platform: platform(), arch: arch(), osRelease: release(), cpu: cpus()[0]?.model, cores: cpus().length, totalMemGB: Math.round(totalmem() / 2 ** 30) },
@@ -93,7 +101,7 @@ const results = {
     warmMedianMainStartToReadyMs: median(warm.map((r) => r.mainStartToReadyMs)),
   };
   results.versions = first.versions;
-  rmSync(profile, { recursive: true, force: true });
+  removeProfile(profile);
 }
 
 // 2. One blank tab (new tab page): memory and idle CPU.
@@ -102,7 +110,7 @@ const results = {
   await launch({ TB_NO_RESTORE: '1', TB_BENCH_SETTLE_MS: '500' }, profile);
   const r = await launch({ TB_NO_RESTORE: '1', TB_BENCH_SCENARIO: 'blank', TB_BENCH_SETTLE_MS: '8000' }, profile);
   results.blank = { metrics: r.metrics, idleCpuPercent: r.idleCpuPercent };
-  rmSync(profile, { recursive: true, force: true });
+  removeProfile(profile);
 }
 
 // 3. Session restore: 1 tab vs 20 tabs (1 active).
@@ -112,7 +120,7 @@ for (const n of [1, 20]) {
   seedSession(profile, n);
   const r = await launch({ TB_BENCH_SCENARIO: 'restore', TB_BENCH_SETTLE_MS: '8000' }, profile);
   results[`restore${n}`] = { tabs: r.tabs, awakeTabs: r.awakeTabs, metrics: r.metrics, idleCpuPercent: r.idleCpuPercent, spawnToReadyMs: r.spawnToReadyMs };
-  rmSync(profile, { recursive: true, force: true });
+  removeProfile(profile);
 }
 
 // 4. Sleeping tabs: 10 loaded background tabs, then all put to sleep.
@@ -120,7 +128,7 @@ for (const n of [1, 20]) {
   const profile = fresh();
   const r = await launch({ TB_NO_RESTORE: '1', TB_BENCH_SCENARIO: 'sleep', TB_BENCH_URL: `${base}/sleep`, TB_BENCH_SETTLE_MS: '5000' }, profile);
   results.sleep = { sleptTabs: r.sleptTabs, before: r.before, after: r.after };
-  rmSync(profile, { recursive: true, force: true });
+  removeProfile(profile);
 }
 
 // 5. Leak: open and close 50 tabs.
@@ -128,7 +136,7 @@ for (const n of [1, 20]) {
   const profile = fresh();
   const r = await launch({ TB_NO_RESTORE: '1', TB_BENCH_SCENARIO: 'leak', TB_BENCH_URL: `${base}/leak`, TB_BENCH_SETTLE_MS: '5000' }, profile);
   results.leak = { before: r.before, after: r.after, liveTabs: r.liveTabs, trackedWebContents: r.trackedWebContents };
-  rmSync(profile, { recursive: true, force: true });
+  removeProfile(profile);
 }
 
 server.close();
