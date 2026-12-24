@@ -117,6 +117,7 @@ export class BrowserWindowCtl {
         devTools: DEVTOOLS_ENABLED,
         spellcheck: false,
         backgroundThrottling: true,
+        focusOnNavigation: false,
       },
     });
     this.ui.setBackgroundColor(this.stripColor());
@@ -201,8 +202,12 @@ export class BrowserWindowCtl {
     }
     if (this.isClosed || this.win.isVisible()) return;
     if (process.env.TB_HIDDEN === '1') return;
+    // Focus the address bar before the window appears, so the first key typed into the
+    // new window already lands there.
+    const ntp = this.active?.url === NEW_TAB_URL;
+    if (ntp) this.focusOmnibox();
     this.win.show();
-    if (this.active?.url === NEW_TAB_URL) this.focusOmnibox();
+    if (ntp) this.ui.webContents.focus();
   }
 
   isVisible(): boolean {
@@ -517,6 +522,7 @@ export class BrowserWindowCtl {
           backgroundThrottling: true,
           safeDialogs: true,
           navigateOnDragDrop: false,
+          focusOnNavigation: false,
         },
       },
       createWindow: (options) => {
@@ -610,10 +616,14 @@ export class BrowserWindowCtl {
     this.scheduleState();
   }
 
-  focusOmnibox(): void {
+  /**
+   * Puts the keyboard focus in the address bar. `byUser` (Cmd/Ctrl+L) always selects its
+   * text; otherwise (a new tab) the text is selected only if nothing was typed yet.
+   */
+  focusOmnibox(byUser = false): void {
     if (this.isClosed) return;
     this.ui.webContents.focus();
-    sendTo(this.ui.webContents, 'ui:focus-omnibox');
+    sendTo(this.ui.webContents, 'ui:focus-omnibox', { tabId: this.active?.id ?? -1, byUser });
   }
 
   setAnchors(a: Anchors): void {

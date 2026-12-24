@@ -31,7 +31,7 @@ export function runCommand(win: BrowserWindowCtl, cmd: Command): boolean {
     case 'close-tab': if (tab) win.closeTab(tab); return true;
     case 'close-window': win.close(); return true;
     case 'reopen-tab': win.reopenClosedTab(); return true;
-    case 'focus-omnibox': win.focusOmnibox(); return true;
+    case 'focus-omnibox': win.focusOmnibox(true); return true;
     case 'reload': tab?.reload(); return true;
     case 'hard-reload': tab?.reload(true); return true;
     case 'stop': tab?.stop(); return true;

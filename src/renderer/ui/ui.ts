@@ -280,15 +280,23 @@ function renderToolbar(s: UiState): void {
     reloadBtn.setAttribute('aria-label', reloadBtn.title);
   }
   loadbar.hidden = !n.loading;
-  // Keep what the user is typing, unless they switched tabs or the page has focus.
+  // Keep what the user is typing, unless they switched tabs. Page loads, titles, favicons
+  // and prompts only change the address while nothing has been typed into it.
   const tabSwitched = lastActiveId !== s.activeId;
   lastActiveId = s.activeId;
-  if (tabSwitched || !editing || !document.hasFocus()) {
-    if (tabSwitched && editing) {
-      editing = false;
-      suggestions = { items: [], selected: -1 };
-    }
-    if (document.activeElement !== address || !document.hasFocus() || tabSwitched) address.value = n.url;
+  const focused = document.activeElement === address && document.hasFocus();
+  if (tabSwitched && editing) {
+    editing = false;
+    typedSinceFocus = false;
+    suggestions = { items: [], selected: -1 };
+  }
+  if (!focused || tabSwitched) {
+    if (address.value !== n.url) address.value = n.url;
+  } else if (!typedSinceFocus && address.value !== n.url) {
+    // Focused but untouched (a new tab whose state arrived after the focus): show its
+    // address, still selected so the first letter replaces it.
+    address.value = n.url;
+    address.select();
   }
 
   const sec = SECURITY_LABELS[n.url ? n.security : 'none'] ?? SECURITY_LABELS.none!;
@@ -376,9 +384,18 @@ let suggestions: SuggestionsPayload = { items: [], selected: -1 };
 let typed = '';
 let inputTimer: ReturnType<typeof setTimeout> | null = null;
 
+/**
+ * Selects the whole address once focus arrives, so typing replaces it, but never after the
+ * user has started typing: selecting then would make the next letter replace their text.
+ */
+let typedSinceFocus = false;
+function selectIfUntouched(): void {
+  if (!typedSinceFocus && document.activeElement === address) address.select();
+}
 address.addEventListener('focus', () => {
   editing = true;
-  requestAnimationFrame(() => address.select());
+  typedSinceFocus = false;
+  requestAnimationFrame(selectIfUntouched);
 });
 address.addEventListener('blur', () => {
   editing = false;
@@ -392,6 +409,7 @@ address.addEventListener('blur', () => {
   }, 150);
 });
 address.addEventListener('input', () => {
+  typedSinceFocus = true;
   typed = address.value;
   suggestions.selected = -1;
   if (inputTimer) clearTimeout(inputTimer);
@@ -443,9 +461,29 @@ tb.on('ui:omnibox-done', () => {
   editing = false;
   address.blur();
 });
-tb.on('ui:focus-omnibox', () => {
+tb.on('ui:focus-omnibox', (data) => {
+  const d = data as { tabId?: unknown; byUser?: unknown } | undefined;
+  // The address bar now belongs to this tab: when its state arrives after the user has
+  // started typing, it is not a tab switch and must not replace their text.
+  const forTab = typeof d?.tabId === 'number' && d.tabId >= 0 ? d.tabId : lastActiveId;
+  const otherTab = forTab !== lastActiveId;
+  lastActiveId = forTab;
+  const wasFocused = document.activeElement === address;
+  if (otherTab) {
+    // A new tab: what was typed for the previous one does not carry over. Its own address
+    // arrives with its state, and shows unless the user has started typing by then.
+    editing = false;
+    typedSinceFocus = false;
+    suggestions = { items: [], selected: -1 };
+    address.value = '';
+  }
   address.focus();
-  address.select();
+  if (d?.byUser === true || otherTab) {
+    typedSinceFocus = false;
+    address.select();
+  } else if (!wasFocused) {
+    selectIfUntouched();
+  }
 });
 
 // ------------------------------------------------------------------ bookmarks bar
@@ -527,6 +565,9 @@ $('find-prev').addEventListener('click', () => findStep(false));
 $('find-close').addEventListener('click', () => tb.send('find:close'));
 tb.on('ui:focus-find', (text) => {
   if (typeof text === 'string' && text && !findInput.value) findInput.value = text;
+  // This message can arrive before the state that opens the bar; a hidden field cannot
+  // take the focus, so show the bar now.
+  findbar.hidden = false;
   findInput.focus();
   findInput.select();
   if (findInput.value) tb.send('find:query', { text: findInput.value, forward: true, newSearch: true });

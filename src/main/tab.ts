@@ -199,6 +199,10 @@ export class Tab {
       safeDialogs: true,
       navigateOnDragDrop: false,
       spellcheck: kind === 'web',
+      // Keyboard focus moves only when TreeBrower or the user moves it. By default a view
+      // takes focus whenever it navigates, so a page finishing its load (a new tab page, a
+      // background tab) would take the keys the user is typing into the address bar.
+      focusOnNavigation: false,
     };
     if (kind === 'internal') return { ...common, session: ctx.uiSession, preload: PRELOAD_PAGE };
     return { ...common, session: this.win.webSession };

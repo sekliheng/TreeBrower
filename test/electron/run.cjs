@@ -20,7 +20,8 @@ const adserver = require('./adserver.cjs');
 const AD_PORT = 20000 + Math.floor(Math.random() * 40000);
 // evil.example.test also goes to the local server, so a download redirected there by mistake
 // would really be fetched (the update tests check that it never is).
-process.env.TB_TEST_HOST_RULES = `${adserver.hostRules(AD_PORT)}, MAP evil.example.test 127.0.0.1`;
+// Every other host fails to resolve: no test reaches the internet.
+process.env.TB_TEST_HOST_RULES = `${adserver.hostRules(AD_PORT)}, MAP evil.example.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost`;
 process.env.TB_ADBLOCK_LIST_BASE = `http://127.0.0.1:${AD_PORT}/lists`;
 process.env.TB_ADBLOCK_MIN_FILTERS = '2';
 process.env.TB_ADBLOCK_UPDATE_DELAY_MS = String(24 * 3600 * 1000);
@@ -113,6 +114,14 @@ function startServer() {
           if (res.destroyed || n++ >= 40) { clearInterval(iv); res.end(); return; }
           res.write(Buffer.alloc(16384, 1));
         }, 100);
+      } else if (u.pathname === '/slowpage') {
+        // The page arrives at once but finishes loading only after ?ms (an image that
+        // takes that long), with a text field to type into.
+        const ms = Math.min(Number(u.searchParams.get('ms') || 1500), 10000);
+        res.end(`<!doctype html><title>Slow ${u.search}</title><input id="q"><img src="/slowimg?ms=${ms}&n=${Math.random()}">`);
+      } else if (u.pathname === '/slowimg') {
+        const ms = Math.min(Number(u.searchParams.get('ms') || 1500), 10000);
+        setTimeout(() => { res.setHeader('content-type', 'image/svg+xml'); res.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'); }, ms);
       } else if (u.pathname === '/favicon.ico') {
         res.statusCode = 404;
         res.end();

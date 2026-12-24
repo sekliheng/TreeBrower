@@ -48,6 +48,9 @@ export class Overlay {
         devTools: DEVTOOLS_ENABLED,
         spellcheck: false,
         transparent: true,
+        // The overlay is created by the first letter typed into the address bar; it must
+        // not take the keys that follow (it gets focus only when show(..., true) asks).
+        focusOnNavigation: false,
       },
     });
     view.setBackgroundColor('#00000000');
