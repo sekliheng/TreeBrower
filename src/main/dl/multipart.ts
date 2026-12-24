@@ -101,6 +101,8 @@ export class MultipartJob {
   private lastSpeed = 0;
   private busyUntil = 0;
   private busyLimit = Infinity;
+  /** What one connection gets while the speed limit is not holding it back (bytes/s). */
+  private perConnection = 0;
   private busyCount = 0;
   private refreshing: Promise<boolean> | null = null;
   private limitedUntil = 0;
@@ -273,7 +275,34 @@ export class MultipartJob {
   private allowed(): number {
     const now = Date.now();
     const busy = now < this.busyUntil ? 0 : this.busyLimit;
-    return Math.max(0, Math.min(this.host.allowedParts(), busy));
+    return Math.max(0, Math.min(this.host.allowedParts(), busy, this.limitCap()));
+  }
+
+  /**
+   * Connections a speed limit needs. Each paused connection still fills its network buffer
+   * (about 2 MB), which arrives at once when it resumes; more connections than the limit
+   * needs only make those bursts bigger. Unknown speed: one, more once it shows they help.
+   */
+  private limitCap(): number {
+    const b = this.o.bucket.limit;
+    const g = this.o.global.limit;
+    const limit = b > 0 && g > 0 ? Math.min(b, g) : b || g;
+    if (limit <= 0) return Infinity;
+    return this.perConnection > 0 ? Math.max(1, Math.ceil(limit / this.perConnection)) : 1;
+  }
+
+  /** A limit was set or lowered: closes the newest connections; their parts keep their progress. */
+  private dropOverLimit(): void {
+    let extra = this.connections - this.limitCap();
+    if (extra <= 0) return;
+    for (const r of [...this.runs.values()].reverse()) {
+      if (extra <= 0) break;
+      if (!r.req) continue;
+      this.abortRun(r);
+      // A fresh run when the part continues: this one's buffer counts belong to its old request.
+      this.runs.delete(r.part);
+      extra--;
+    }
   }
 
   /** Starts requests for unfinished parts without one, then splits parts to use free slots. */
@@ -307,6 +336,11 @@ export class MultipartJob {
   private tick(): void {
     if (this.stopped) return;
     this.ticks++;
+    // While the limit does not hold the connections back, their speed is their own.
+    const n = this.connections;
+    const speed = this.meter.bytesPerSecond;
+    if (n > 0 && speed > 0 && this.limitedUntil === 0) this.perConnection = speed / n;
+    this.dropOverLimit();
     if (this.ticks % PERSIST_EVERY === 0 && this.dirty) void this.syncAndPersist();
     // Every 3 s: one more part if the last one made it faster.
     if (this.ticks % 3 === 0 && this.growing && Date.now() >= this.busyUntil) {
