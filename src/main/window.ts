@@ -386,6 +386,7 @@ export class BrowserWindowCtl {
       if (tab.asleep) tab.wake();
       return;
     }
+    this.switchedAt = Date.now();
     const now = Date.now();
     if (prev) {
       prev.lastActive = now;
@@ -620,10 +621,16 @@ export class BrowserWindowCtl {
    * Puts the keyboard focus in the address bar. `byUser` (Cmd/Ctrl+L) always selects its
    * text; otherwise (a new tab) the text is selected only if nothing was typed yet.
    */
+  /**
+   * Wall-clock time of the last switch to another tab. Keys can reach the address bar
+   * before the message about the switch does; the UI keeps the ones typed after this time.
+   */
+  private switchedAt = 0;
+
   focusOmnibox(byUser = false): void {
     if (this.isClosed) return;
     this.ui.webContents.focus();
-    sendTo(this.ui.webContents, 'ui:focus-omnibox', { tabId: this.active?.id ?? -1, byUser });
+    sendTo(this.ui.webContents, 'ui:focus-omnibox', { tabId: this.active?.id ?? -1, byUser, at: this.switchedAt });
   }
 
   setAnchors(a: Anchors): void {

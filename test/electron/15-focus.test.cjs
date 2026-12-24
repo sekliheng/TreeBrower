@@ -197,6 +197,38 @@ focusTest('typing in the new tab page and in website fields while another tab lo
   }
 });
 
+focusTest('letters typed right after a tab switch are kept when the switch message arrives late', async ({ tb, win, sleep, assert }) => {
+  const w = win();
+  const hide = await shown(w, sleep);
+  try {
+    const other = w.openInNewTab('treebrower://newtab/', false);
+    // The address bar has the old tab's text, selected, as after the user typed into it.
+    w.focusOmnibox(true);
+    await sleep(100);
+    await ui(w, "(() => { const a = document.getElementById('address'); a.value = 'old text'; a.select(); return 1; })()");
+    // The switch happens now; the letters come after it, but the UI reads them before the
+    // message about the switch (as on a slow machine).
+    const at = Date.now();
+    await sleep(20);
+    assert.equal(await typeKeys('new', sleep, 4), 0);
+    await sleep(150);
+    w.ui.webContents.send('ui:focus-omnibox', { tabId: other.id, byUser: false, at });
+    await sleep(150);
+    assert.equal(await addressValue(w), 'new', 'the letters typed after the switch stay; the old text goes');
+    assert.equal(await addressFocused(w), true);
+    // Letters typed before the switch do not carry over.
+    await ui(w, "(() => { const a = document.getElementById('address'); a.value = ''; return 1; })()");
+    assert.equal(await typeKeys('xyz', sleep, 4), 0);
+    await sleep(100);
+    w.ui.webContents.send('ui:focus-omnibox', { tabId: w.active.id, byUser: false, at: Date.now() });
+    await sleep(150);
+    assert.equal(await addressValue(w), '', 'typed before the switch: not carried');
+    w.closeTab(other);
+  } finally {
+    hide();
+  }
+});
+
 focusTest('typing in a private window', async ({ tb, sleep, assert }) => {
   const p = tb.openWindow({ isPrivate: true });
   await tb.waitFor(() => p.uiReadyAt > 0, 10000);

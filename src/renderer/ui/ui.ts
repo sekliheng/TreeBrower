@@ -416,6 +416,39 @@ address.addEventListener('blur', () => {
     }
   }, 150);
 });
+/**
+ * Keys typed into the address bar in the last few seconds, with the time the OS delivered
+ * them. A key pressed right after "new tab" can arrive before the message about the new
+ * tab; this tells which letters were meant for it.
+ */
+const keyLog: { at: number; key: string }[] = [];
+function logKey(e: KeyboardEvent): void {
+  if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key.length !== 1 && e.key !== 'Backspace') return;
+  const at = performance.timeOrigin + e.timeStamp;
+  keyLog.push({ at, key: e.key });
+  while (keyLog.length > 0 && (keyLog.length > 200 || keyLog[0]!.at < at - 3000)) keyLog.shift();
+}
+address.addEventListener('keydown', logKey);
+/** The text typed after `since` (wall-clock ms), replayed from the key log. */
+function typedAfter(since: number): string {
+  let text = '';
+  for (const k of keyLog) {
+    if (k.at <= since) continue;
+    text = k.key === 'Backspace' ? text.slice(0, -1) : text + k.key;
+  }
+  return text;
+}
+
+// Nothing in the browser UI has the focus (for example the moment after a tab closed) and
+// a letter is typed: it is meant for the address bar.
+document.addEventListener('keydown', (e) => {
+  if (document.activeElement !== document.body && document.activeElement !== null) return;
+  if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+  address.focus();
+  logKey(e);
+});
+
 address.addEventListener('input', () => {
   typedSinceFocus = true;
   typed = address.value;
@@ -470,7 +503,7 @@ tb.on('ui:omnibox-done', () => {
   address.blur();
 });
 tb.on('ui:focus-omnibox', (data) => {
-  const d = data as { tabId?: unknown; byUser?: unknown } | undefined;
+  const d = data as { tabId?: unknown; byUser?: unknown; at?: unknown } | undefined;
   // The address bar now belongs to this tab: when its state arrives after the user has
   // started typing, it is not a tab switch and must not replace their text.
   const forTab = typeof d?.tabId === 'number' && d.tabId >= 0 ? d.tabId : lastActiveId;
@@ -483,7 +516,15 @@ tb.on('ui:focus-omnibox', (data) => {
     editing = false;
     typedSinceFocus = false;
     suggestions = { items: [], selected: -1 };
-    address.value = '';
+    // Letters typed after the switch, but read before this message, belong to the new tab.
+    const carried = wasFocused && typeof d?.at === 'number' ? typedAfter(d.at) : '';
+    address.value = carried;
+    if (carried) {
+      address.focus();
+      address.setSelectionRange(carried.length, carried.length);
+      address.dispatchEvent(new Event('input'));
+      return;
+    }
   }
   address.focus();
   if (d?.byUser === true || otherTab) {
