@@ -199,7 +199,8 @@ test('multi-part: an expired link gets a fresh address from the page link; a dea
   dl.state.expireAfter = 5;
   const id2 = await start(tb, t, `${dl.base}/mp/go`);
   assert.equal(await decided(tb, id2), 'parts');
-  dl.state.goDead = true;
+  // The address in use dies too, so the next part request fails whatever the part count.
+  dl.state.killLinks();
   const row2 = await finished(tb, id2);
   assert.equal(row2.state, 'interrupted');
   assert.equal(row2.problem, 'expired');

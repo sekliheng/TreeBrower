@@ -500,7 +500,7 @@ focusTest('video: a real click and the keyboard open the menu; the menu starts t
   owc.sendInputEvent({ type: 'char', keyCode: '\r' });
   owc.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
   const id = await newRow(tb, known);
-  await tb.waitFor(() => w.overlay.mode !== 'video', 3000);
+  await tb.waitFor(() => w.overlay.mode !== 'video' /* closed after Enter */, 3000);
   const row = await finished(tb, id);
   a.equal(row.filename, 'Clicked.mp4');
   a.equal(sha(row.path), sha(fixture(video, 'clip.mp4')));
@@ -523,9 +523,11 @@ focusTest('video: a real click and the keyboard open the menu; the menu starts t
   await tb.waitFor(() => w.overlay.mode === 'video', 5000);
   // Escape closes it and gives the keys back to the page.
   await tb.waitFor(() => owc.executeJavaScript("document.querySelectorAll('.video-item').length").then((n) => n === 1), 8000);
+  // The menu takes the focus one frame after it is drawn; keys before that go nowhere.
+  await tb.waitFor(() => owc.executeJavaScript("document.activeElement?.classList.contains('video-item')"), 3000);
   owc.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
   owc.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
-  await tb.waitFor(() => w.overlay.mode !== 'video', 3000);
+  await tb.waitFor(() => w.overlay.mode !== 'video' /* closed after Escape */, 3000);
   w.closeTab(t);
   w.win.hide();
 });

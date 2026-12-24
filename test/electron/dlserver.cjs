@@ -59,6 +59,11 @@ const state = {
     this.rate = RATE;
     this.firstRangeDelayMs = 0;
   },
+  /** Every signed address, given out already or later, is expired from now on. */
+  killLinks() {
+    this.goDead = true;
+    for (const t of this.tokens.values()) t.dead = true;
+  },
 };
 
 function sendFile(req, res, v, opts = {}) {
