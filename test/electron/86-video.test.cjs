@@ -39,7 +39,7 @@ async function ready(tb, t) {
 
 /** Plays the first video: the button shows for 3 seconds (synthetic mouse moves do not reach pages in tests). */
 async function buttonShown(tb, t, sleep) {
-  await t.wc.executeJavaScript("document.querySelector('video').play()", true);
+  await kick(t, 'video');
   await sleep(700);
   const open = await t.wc.executeJavaScript("!!document.querySelector('treebrower-video-download')?.matches(':popover-open')", true);
   await t.wc.executeJavaScript("document.querySelector('video').pause()", true);
@@ -48,6 +48,12 @@ async function buttonShown(tb, t, sleep) {
 
 /** Lets the page's video load its metadata (some pages only load on play). */
 const pageJs = (t, code) => t.wc.executeJavaScript(code, true);
+/**
+ * Starts playback without waiting for its promise: in a hidden window on a slow machine the
+ * media may never start, and the promise then never settles. The tests wait for what they
+ * check (the button) with their own time limit instead.
+ */
+const kick = (t, sel) => pageJs(t, `(() => { const v = document.querySelector(${JSON.stringify(sel)}); v.play().catch(() => {}); return true; })()`);
 
 async function menu(tb, t, element = null) {
   const m = await tb.ctx.videos.menu(t, element);
@@ -344,7 +350,7 @@ test('video: the button shows on playback and in fullscreen, in a closed shadow 
   await ready(tb, t);
   // Playback starts: the button appears at the video's top corner for 3 seconds.
   const r = await pageJs(t, "(() => { const b = document.getElementById('v').getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; })()");
-  await pageJs(t, "document.getElementById('v').play()");
+  await kick(t, '#v');
   await tb.waitFor(() => pageJs(t, "!!document.querySelector('treebrower-video-download')?.matches(':popover-open')"), 5000);
   await pageJs(t, "document.getElementById('v').pause()");
   const b = await pageJs(t, "(() => { const h = document.querySelector('treebrower-video-download'); const r = h.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, shadow: h.shadowRoot === null }; })()");
@@ -357,11 +363,13 @@ test('video: the button shows on playback and in fullscreen, in a closed shadow 
   a.notEqual(w.overlay.mode, 'video');
 
   // Fullscreen: the button is drawn above the fullscreen player.
-  await pageJs(t, "document.getElementById('v').requestFullscreen()");
-  await tb.waitFor(() => pageJs(t, '!!document.fullscreenElement'), 5000);
-  await pageJs(t, "document.getElementById('v').play()");
+  // Entering fullscreen takes a moment; an exit asked for during it is ignored.
+  await pageJs(t, "(() => { window.__fs = false; document.getElementById('v').requestFullscreen().then(() => { window.__fs = true; }, () => {}); return true; })()");
+  await tb.waitFor(() => pageJs(t, 'window.__fs === true && !!document.fullscreenElement'), 5000);
+  await kick(t, '#v');
   await tb.waitFor(() => pageJs(t, "!!document.querySelector('treebrower-video-download')?.matches(':popover-open')"), 5000);
-  await pageJs(t, 'document.exitFullscreen()');
+  // One exit, waited for in the page but never longer than 4 s, so a stuck promise cannot hang the test.
+  await pageJs(t, 'Promise.race([document.exitFullscreen().catch(() => {}), new Promise((r) => setTimeout(r, 4000))]).then(() => true)');
   await tb.waitFor(() => pageJs(t, '!document.fullscreenElement'), 5000);
   w.closeTab(t);
 });
@@ -469,7 +477,7 @@ focusTest('video: a real click and the keyboard open the menu; the menu starts t
   t.wc.sendInputEvent({ type: 'mouseMove', x: v.x, y: v.y });
   await tb.waitFor(() => pageJs(t, "!!document.querySelector('treebrower-video-download')?.matches(':popover-open')"), 5000);
   const showButton = async () => {
-    await pageJs(t, "document.getElementById('v').play()");
+    await kick(t, '#v');
     await tb.waitFor(() => pageJs(t, "!!document.querySelector('treebrower-video-download')?.matches(':popover-open')"), 5000);
     await pageJs(t, "document.getElementById('v').pause()");
     await sleep(400);
