@@ -25,6 +25,7 @@ import { AdBlocker } from './adblock/adblock.ts';
 import { FilterUpdater } from './adblock/updater.ts';
 import { addRequestHandlers } from './web-request.ts';
 import { sendToRole } from './ipc.ts';
+import { UpdateController } from './update/controller.ts';
 
 const startedAt = Date.now();
 
@@ -154,6 +155,7 @@ async function onReady(): Promise<void> {
     showBookmarksBar: false,
     adblockEnabled: true,
     adblockMode: 'ads-trackers',
+    autoCheckUpdates: true,
   });
   nativeTheme.themeSource = settings.get('theme');
 
@@ -196,6 +198,20 @@ async function onReady(): Promise<void> {
   });
   ctx.adblock.registerIpc();
   ctx.filterUpdater = new FilterUpdater(ctx.adblock, adblockDir, () => sendToRole('settings', 'adblock:changed', null));
+  ctx.updates = new UpdateController({
+    current: app.getVersion(),
+    userData,
+    autoCheck: () => settings.get('autoCheckUpdates'),
+    runningDownloads: () => ctx.downloads.activeCount,
+    badgeChanged: () => {
+      for (const w of BrowserWindowCtl.all.values()) w.scheduleState();
+    },
+    infoChanged: () => sendToRole('settings', 'update:changed', null),
+    saveSession: () => {
+      const windows = collectSessionForQuit();
+      if (windows) ctx.sessionStore.write(windows);
+    },
+  });
   const webSession = session.fromPartition(WEB_SESSION_PARTITION);
   ctx.webSession = webSession;
   configureWebSession(webSession, false);
@@ -234,6 +250,8 @@ async function onReady(): Promise<void> {
   if (process.env.TB_BENCH_OUT && process.env.TB_BENCH_ADBLOCK === 'absent') ctx.adblock.runWithoutEngine();
   else void ctx.adblock.load().then(() => ctx.filterUpdater.start());
   ctx.sleep.start();
+  // Deletes old update files and schedules the quiet daily check; loads no update code.
+  ctx.updates.start();
 
   app.on('activate', () => {
     if (BrowserWindowCtl.all.size === 0) openWindow();
@@ -253,6 +271,7 @@ app.on('before-quit', () => {
   ctx.quitting = true;
   ctx.sleep.stop();
   ctx.filterUpdater?.stop();
+  ctx.updates?.stop();
 });
 
 app.on('will-quit', () => {

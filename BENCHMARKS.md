@@ -93,6 +93,21 @@ A filter update from the real list servers, in the packaged app, took 2083 ms en
 
 The medians differ by about 380 ms, but the runs overlap completely: the fastest "on" run (506 ms) and the fastest "off" run (479 ms) are faster than two of the three "absent" runs. The machine had 6.5 of 7 GB swap in use during these runs, which is enough to explain one slow launch in three. The engine loads after the window is opened, so it can't delay window creation itself, but its 84–123 ms of decoding runs on the main process while the browser UI is rendering, so it can add to "usable window" when the main process is the bottleneck. Measuring this properly needs a quiet machine and more runs.
 
+## Check for updates (1.2.0)
+
+The update code is loaded only when a check runs, so startup and idle memory should not change. Measured with packaged arm64 builds of 1.1.0 and 1.2.0 on the same machine, 5 alternating launches each (a warm-up launch, then a measured one with a blank tab). Each cell is the median; the runs are in parentheses.
+
+| Measurement | 1.1.0 | 1.2.0 |
+|---|---|---|
+| Launch to usable window | 440 ms (484, 472, 440, 436, 420) | 434 ms (438, 461, 433, 434, 428) |
+| Main process: start to usable window | 294 ms | 286 ms |
+| Main process: private memory | 63.0 MB (63.2, 63.1, 62.7, 63.0, 62.1) | 62.9 MB (62.8, 62.9, 61.8, 63.0, 63.0) |
+| Main process: JavaScript heap | 7.4 MB | 7.5 MB |
+| Total memory, all processes (working sets) | 490.8 MB | 491.3 MB |
+| Processes | 5 | 5 |
+
+The differences are smaller than the run-to-run spread. In the packaged 1.2.0 app, the update code (`app-update.js`) was not loaded before the first check, and was loaded after it. A check against the real GitHub API took 522 ms.
+
 ## Targets that were not met
 
 ### Blank tab: 424 MB measured, target under 300 MB

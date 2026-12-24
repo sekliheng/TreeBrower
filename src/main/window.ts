@@ -582,6 +582,7 @@ export class BrowserWindowCtl {
       downloads: ctx.downloads.summary(this.isPrivate),
       find: { open: this.findOpen, active: this.findResult.active, matches: this.findResult.matches },
       uiHeight: this.uiHeight(),
+      updateVersion: ctx.updates?.badge ?? null,
     };
   }
 

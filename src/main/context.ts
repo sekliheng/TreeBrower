@@ -10,6 +10,7 @@ import type { SessionStore } from './session-store.ts';
 import type { SleepManager } from './sleep-manager.ts';
 import type { AdBlocker } from './adblock/adblock.ts';
 import type { FilterUpdater } from './adblock/updater.ts';
+import type { UpdateController } from './update/controller.ts';
 
 export interface AppContext {
   db: Database;
@@ -25,6 +26,7 @@ export interface AppContext {
   sleep: SleepManager;
   adblock: AdBlocker;
   filterUpdater: FilterUpdater;
+  updates: UpdateController;
   quitting: boolean;
 }
 

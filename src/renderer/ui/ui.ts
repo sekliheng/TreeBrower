@@ -21,6 +21,8 @@ const reloadBtn = $<HTMLButtonElement>('reload');
 const loadbar = $('loadbar');
 const dlBtn = $<HTMLButtonElement>('downloads');
 const shieldBtn = $<HTMLButtonElement>('shield');
+const menuBtn = $<HTMLButtonElement>('menu');
+const updateBadge = $('update-badge');
 const shieldCount = shieldBtn.querySelector('.count') as HTMLElement;
 const bmBar = $('bookmarksbar');
 const findbar = $('findbar');
@@ -38,7 +40,7 @@ reloadBtn.append(icon('reload'));
 $('home').append(icon('home'));
 star.append(icon('star'));
 dlBtn.append(icon('download'));
-$('menu').append(icon('menu'));
+menuBtn.prepend(icon('menu'));
 $('find-prev').append(icon('up'));
 $('find-next').append(icon('down'));
 $('find-close').append(icon('close'));
@@ -287,6 +289,13 @@ function renderToolbar(s: UiState): void {
   circle.style.strokeDasharray = String(len);
   circle.style.strokeDashoffset = String(d.progress < 0 ? len * 0.75 : len * (1 - d.progress));
   dlBtn.title = d.active > 0 ? `Downloads: ${d.active} in progress` : 'Downloads';
+
+  // A newer TreeBrower: a dot with a text label on the menu button, never a popup.
+  const update = s.updateVersion;
+  updateBadge.hidden = !update;
+  const menuLabel = update ? `Menu. TreeBrower ${update} is available.` : 'Menu';
+  menuBtn.setAttribute('aria-label', menuLabel);
+  menuBtn.title = menuLabel;
 }
 
 // ------------------------------------------------------------------ ad blocker shield

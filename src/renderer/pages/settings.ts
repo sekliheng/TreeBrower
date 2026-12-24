@@ -1,7 +1,7 @@
 // Settings: search engine, homepage, theme, download folder, tab sleeping, bookmarks bar,
 // ad blocker, site permissions, clear browsing data and About.
-import { tb, el, dangerButton, iconButton, icon, setTitleIcon } from './common.ts';
-import type { AdblockInfo, Settings, SitePermission } from '../../shared/types.ts';
+import { tb, el, dangerButton, iconButton, icon, setTitleIcon, formatBytes } from './common.ts';
+import type { AdblockInfo, Settings, SitePermission, UpdateInfo, UpdateInstallResult, UpdateProblem } from '../../shared/types.ts';
 
 interface SettingsData {
   settings: Settings;
@@ -231,18 +231,37 @@ function render(d: SettingsData): void {
   });
   clear.append(checks, setting('Time range', null, range), note, confirmBox, go, clearStatus);
 
-  // About
+  // About and updates
   const about = card('About TreeBrower', 'info', 'about');
   const ab = el('div', 'about');
   const logo = el('img');
   logo.src = '/shared/logo-mark.svg';
   logo.alt = 'TreeBrower logo';
+  const facts = el('div', 'about-text');
+  facts.append(el('p', 'version', `TreeBrower ${d.versions.app}`));
   const dlist = el('dl');
-  for (const [k, v] of [['TreeBrower', d.versions.app], ['Chromium', d.versions.chromium], ['Electron', d.versions.electron], ['Node.js', d.versions.node]]) {
+  for (const [k, v] of [['Chromium', d.versions.chromium], ['Electron', d.versions.electron], ['Node.js', d.versions.node]]) {
     dlist.append(el('dt', '', k!), el('dd', '', v!));
   }
-  ab.append(logo, dlist);
-  about.append(ab);
+  facts.append(dlist);
+  ab.append(logo, facts);
+  const updBox = el('div', 'update');
+  updBox.id = 'update';
+  const autoLabel = el('label', 'check');
+  const auto = el('input');
+  auto.type = 'checkbox';
+  auto.checked = s.autoCheckUpdates;
+  const autoStatus = el('div', 'status');
+  autoStatus.setAttribute('aria-live', 'polite');
+  auto.addEventListener('change', () => void save('autoCheckUpdates', auto.checked, autoStatus));
+  autoLabel.append(auto, document.createTextNode('Check automatically'));
+  about.append(
+    ab,
+    updBox,
+    setting('Updates', 'Once a day in the background. Nothing is downloaded until you choose to.', autoLabel),
+    autoStatus,
+  );
+  void tb.invoke<UpdateInfo>('update:get').then((info) => renderUpdate(updBox, info));
 
   const page = [head, general, adblock, dl, perf, perms];
   if (!d.isPrivate) page.push(clear);
@@ -384,6 +403,193 @@ function renderAdblock(box: HTMLElement, a: AdblockInfo, isPrivate: boolean): vo
     status,
   );
 }
+
+// ------------------------------------------------------------------ updates
+
+const PROBLEM_TITLE: Record<UpdateProblem, string> = {
+  offline: 'Could not check for updates',
+  'rate-limit': 'GitHub is not answering update checks right now',
+  'bad-response': 'Unexpected answer from GitHub',
+  'no-installer': 'No installer for this computer',
+  download: 'The update could not be downloaded',
+  verify: 'The update could not be verified',
+  install: 'The installer could not be opened',
+};
+
+/** Running downloads that the install would stop, while the user decides. */
+let installWarning = 0;
+
+function action(label: string, name: string, primary = false): HTMLButtonElement {
+  const b = el('button', primary ? 'btn primary' : 'btn', label);
+  b.dataset.action = name;
+  return b;
+}
+
+async function updateCall(box: HTMLElement, channel: string, payload?: unknown): Promise<void> {
+  try {
+    renderUpdate(box, await tb.invoke<UpdateInfo>(channel, payload));
+  } catch {
+    /* the page is closing */
+  }
+}
+
+function renderUpdate(box: HTMLElement, u: UpdateInfo): void {
+  // While downloading, only the progress changes: keep the Cancel button (and its focus).
+  if (u.status === 'downloading' && box.dataset.status === 'downloading' && u.progress) {
+    const bar = box.querySelector('progress');
+    const text = box.querySelector('.progress-text');
+    if (bar && text) {
+      bar.max = u.progress.total;
+      bar.value = u.progress.received;
+      text.textContent = `${formatBytes(u.progress.received)} of ${formatBytes(u.progress.total)}`;
+      return;
+    }
+  }
+  const focused = box.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.action ?? '' : null;
+  box.dataset.status = u.status;
+  if (u.status !== 'ready') installWarning = 0;
+
+  const status = el('p', 'update-status');
+  status.setAttribute('role', 'status');
+  const detail = el('div', 'update-detail');
+  const actions = el('div', 'update-actions');
+  const latest = u.latest;
+  const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+  switch (u.status) {
+    case 'idle':
+      actions.append(action('Check for updates', 'check'));
+      break;
+    case 'checking': {
+      status.textContent = 'Checking for updates…';
+      const b = action('Checking…', 'check');
+      b.disabled = true;
+      actions.append(b);
+      break;
+    }
+    case 'up-to-date':
+      status.append(icon('info'), el('span', '', 'TreeBrower is up to date.'));
+      if (u.lastCheck) detail.append(el('p', 'muted', `Last checked ${when(u.lastCheck)}.`));
+      actions.append(action('Check for updates', 'check'));
+      break;
+    case 'available':
+      if (!latest) break;
+      status.append(icon('download'), el('span', '', `Version ${latest.version} is available.`));
+      detail.append(el('p', 'muted', `You have ${u.current}.${latest.published ? ` Released ${new Date(latest.published).toLocaleDateString(undefined, { dateStyle: 'medium' })}.` : ''} Download size ${formatBytes(latest.size)}.`));
+      if (latest.notes) {
+        // Plain text only: textContent, never HTML.
+        const notes = el('pre', 'notes', latest.notes);
+        notes.tabIndex = 0;
+        notes.setAttribute('aria-label', `Release notes for version ${latest.version}`);
+        detail.append(notes);
+      }
+      if (u.dismissed) detail.append(el('p', 'muted', 'The reminder on the menu button is hidden for this version.'));
+      actions.append(action('Download update', 'download', true));
+      if (!u.dismissed) actions.append(action('Later', 'later'));
+      break;
+    case 'downloading': {
+      if (!latest) break;
+      status.textContent = `Downloading TreeBrower ${latest.version}…`;
+      const bar = el('progress');
+      bar.max = u.progress?.total || latest.size;
+      bar.value = u.progress?.received ?? 0;
+      bar.setAttribute('aria-label', 'Download progress');
+      detail.append(bar, el('p', 'muted progress-text', `${formatBytes(u.progress?.received ?? 0)} of ${formatBytes(bar.max)}`));
+      actions.append(action('Cancel', 'cancel'));
+      break;
+    }
+    case 'ready': {
+      if (!latest) break;
+      status.append(icon('download'), el('span', '', `Version ${latest.version} is ready to install.`));
+      detail.append(el('p', 'muted', 'The download was verified against the checksum GitHub publishes for it.'));
+      if (u.platform === 'mac') {
+        const steps = el('ol', 'steps');
+        for (const t of [
+          'Click Open installer. A Finder window with TreeBrower opens.',
+          'Quit TreeBrower (TreeBrower menu, Quit TreeBrower). Your tabs are saved.',
+          'Drag TreeBrower into the Applications folder and choose Replace.',
+          'Open TreeBrower from Applications. If macOS asks whether to open an app downloaded from the internet, choose Open.',
+        ]) steps.append(el('li', '', t));
+        detail.append(steps);
+      } else {
+        detail.append(el('p', '', 'TreeBrower saves your tabs, closes, and starts the installer. Your tabs open again after the update.'));
+      }
+      if (installWarning > 0) {
+        const warn = el('div', 'confirm');
+        warn.append(
+          icon('warning'),
+          el('span', '', `${installWarning === 1 ? '1 download is' : `${installWarning} downloads are`} still running. ${u.platform === 'win' ? 'Installing now stops them.' : 'Quitting TreeBrower to replace it stops them.'}`),
+          action('Wait', 'wait'),
+          action(u.platform === 'win' ? 'Install anyway' : 'Open anyway', 'install-anyway', true),
+        );
+        detail.append(warn);
+      }
+      actions.append(action(u.platform === 'win' ? 'Restart and install' : 'Open installer', 'install', true));
+      break;
+    }
+    case 'error': {
+      const e = u.error;
+      if (!e) break;
+      status.classList.add('warn');
+      status.append(icon('warning'), el('span', '', PROBLEM_TITLE[e.kind]));
+      detail.append(el('p', '', e.message));
+      const link = el('a', '', 'Open the releases page on GitHub');
+      link.href = u.releasesUrl;
+      link.dataset.action = 'releases';
+      link.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        tb.send('page:open', { url: u.releasesUrl, newTab: true });
+      });
+      detail.append(el('p', '', ''));
+      detail.lastElementChild!.append(link);
+      actions.append(action('Try again', 'retry'));
+      break;
+    }
+  }
+
+  actions.addEventListener('click', (ev) => void onUpdateAction(box, (ev.target as HTMLElement).closest('button')?.dataset.action));
+  detail.addEventListener('click', (ev) => {
+    const a = (ev.target as HTMLElement).closest('button')?.dataset.action;
+    if (a === 'wait' || a === 'install-anyway') void onUpdateAction(box, a);
+  });
+  box.replaceChildren(status, detail, actions);
+  if (focused !== null) {
+    // Keep keyboard focus in the section: on the same control, or on its first button.
+    const same = focused ? box.querySelector<HTMLElement>(`[data-action="${focused}"]`) : null;
+    const target = same && !(same as HTMLButtonElement).disabled ? same : box.querySelector<HTMLElement>('button:not(:disabled), a');
+    target?.focus();
+  }
+}
+
+async function onUpdateAction(box: HTMLElement, name: string | undefined): Promise<void> {
+  switch (name) {
+    case 'check': return updateCall(box, 'update:check');
+    case 'download': return updateCall(box, 'update:download');
+    case 'cancel': return updateCall(box, 'update:cancel');
+    case 'later': return updateCall(box, 'update:later');
+    case 'retry': return updateCall(box, 'update:retry');
+    case 'wait':
+      installWarning = 0;
+      return updateCall(box, 'update:get');
+    case 'install':
+    case 'install-anyway': {
+      try {
+        const r = await tb.invoke<UpdateInstallResult>('update:install', { confirmed: name === 'install-anyway' });
+        installWarning = r.runningDownloads;
+        renderUpdate(box, r.info);
+      } catch {
+        /* the app is quitting */
+      }
+      return;
+    }
+    default:
+  }
+}
+
+tb.on('update:changed', () => {
+  const box = document.getElementById('update');
+  if (box) void updateCall(box, 'update:get');
+});
 
 async function load(): Promise<void> {
   render(await tb.invoke<SettingsData>('settings:get'));

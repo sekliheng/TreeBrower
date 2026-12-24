@@ -277,6 +277,30 @@ export function registerIpcHandlers(): void {
     await ctx.filterUpdater.check(true);
     return adblockInfo();
   });
+  // App updates: Settings only. No endpoint takes a URL or a file path; main uses the
+  // release it found itself.
+  onInvoke('update:get', ['settings'], none, () => ctx.updates.info);
+  onInvoke('update:check', ['settings'], none, async () => {
+    await ctx.updates.check(false);
+    return ctx.updates.info;
+  });
+  onInvoke('update:download', ['settings'], none, () => {
+    void ctx.updates.download();
+    return ctx.updates.info;
+  });
+  onInvoke('update:cancel', ['settings'], none, () => {
+    ctx.updates.cancel();
+    return ctx.updates.info;
+  });
+  onInvoke('update:later', ['settings'], none, () => {
+    ctx.updates.later();
+    return ctx.updates.info;
+  });
+  onInvoke('update:retry', ['settings'], none, () => {
+    void ctx.updates.retry();
+    return ctx.updates.info;
+  });
+  onInvoke('update:install', ['settings'], v.obj({ confirmed: v.bool() }), ({ confirmed }) => ctx.updates.install(confirmed));
   onInvoke('perms:reset', ['settings'], v.obj({ origin: v.str(2048), permission: v.oneOf(PERMS) }), ({ origin, permission }) => {
     ctx.permissions.reset(origin, permission as PermissionKind);
     return ctx.permissions.list();

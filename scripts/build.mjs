@@ -101,7 +101,12 @@ async function main() {
   const results = await Promise.all([
     build({
       ...common,
-      entryPoints: { main: join(src, 'main/main.ts'), 'filter-worker': join(src, 'main/adblock/update-worker.ts') },
+      // app-update is loaded by main only when an update check runs (src/main/update/controller.ts).
+      entryPoints: {
+        main: join(src, 'main/main.ts'),
+        'filter-worker': join(src, 'main/adblock/update-worker.ts'),
+        'app-update': join(src, 'main/update/runtime.ts'),
+      },
       outdir: join(out, 'main'),
       platform: 'node',
       format: 'cjs',

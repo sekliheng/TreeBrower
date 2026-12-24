@@ -6,6 +6,7 @@ import { IS_MAC } from './env.ts';
 import { runCommand, type Command } from './commands.ts';
 import { focusedWindow, openWindow, type BrowserWindowCtl } from './window.ts';
 import type { Tab } from './tab.ts';
+import { ctx } from './context.ts';
 
 function cmdItem(label: string, cmd: Command, accelerator?: string, win?: BrowserWindowCtl): MenuItemConstructorOptions {
   return {
@@ -14,6 +15,7 @@ function cmdItem(label: string, cmd: Command, accelerator?: string, win?: Browse
     click: () => {
       const w = win ?? focusedWindow();
       if (w) runCommand(w, cmd);
+      else if (cmd === 'check-updates' || cmd === 'about' || cmd === 'settings') runCommand(openWindow(), cmd);
       else if (cmd === 'new-tab' || cmd === 'new-window') openWindow();
       else if (cmd === 'new-private-window') openWindow({ isPrivate: true });
     },
@@ -30,6 +32,7 @@ export function installAppMenu(): void {
       label: 'TreeBrower',
       submenu: [
         cmdItem('About TreeBrower', 'about'),
+        cmdItem('Check for Updates…', 'check-updates'),
         { type: 'separator' },
         cmdItem('Settings…', 'settings', 'Cmd+,'),
         cmdItem('Clear Browsing Data…', 'clear-data', 'Cmd+Shift+Backspace'),
@@ -138,6 +141,7 @@ export function popupMainMenu(win: BrowserWindowCtl, x: number, y: number): void
     { type: 'separator' },
     cmdItem('Settings', 'settings', IS_MAC ? 'Cmd+,' : undefined, win),
     cmdItem('Clear Browsing Data…', 'clear-data', `${mod}+Shift+Delete`, win),
+    cmdItem(ctx.updates.badge ? `Update Available: TreeBrower ${ctx.updates.badge}…` : 'Check for Updates…', 'check-updates', undefined, win),
     cmdItem('About TreeBrower', 'about', undefined, win),
   ];
   if (!IS_MAC) template.push({ type: 'separator' }, { label: 'Exit', click: () => app.quit() });

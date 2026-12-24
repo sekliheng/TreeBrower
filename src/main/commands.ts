@@ -8,7 +8,7 @@ export type Command =
   | 'new-tab' | 'new-window' | 'new-private-window' | 'close-tab' | 'close-window' | 'reopen-tab'
   | 'focus-omnibox' | 'reload' | 'hard-reload' | 'stop' | 'back' | 'forward' | 'home'
   | 'find' | 'find-next' | 'find-prev' | 'bookmark' | 'toggle-bookmarks-bar' | 'print'
-  | 'history' | 'downloads' | 'bookmarks' | 'settings' | 'about' | 'clear-data'
+  | 'history' | 'downloads' | 'bookmarks' | 'settings' | 'about' | 'clear-data' | 'check-updates'
   | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'next-tab' | 'prev-tab'
   | 'tab-1' | 'tab-2' | 'tab-3' | 'tab-4' | 'tab-5' | 'tab-6' | 'tab-7' | 'tab-8' | 'tab-9'
   | 'toggle-fullscreen' | 'escape' | 'blocked' | 'quit';
@@ -60,6 +60,10 @@ export function runCommand(win: BrowserWindowCtl, cmd: Command): boolean {
     case 'bookmarks': openInternal(win, 'treebrower://bookmarks/'); return true;
     case 'settings': openInternal(win, 'treebrower://settings/'); return true;
     case 'about': openInternal(win, 'treebrower://settings/#about'); return true;
+    case 'check-updates':
+      openInternal(win, 'treebrower://settings/#about');
+      void ctx.updates.check(false);
+      return true;
     case 'clear-data': openInternal(win, 'treebrower://settings/#clear'); return true;
     case 'zoom-in': tab?.zoom(1); return true;
     case 'zoom-out': tab?.zoom(-1); return true;

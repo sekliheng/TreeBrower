@@ -6,6 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { ctx } from './context.ts';
 import { BrowserWindowCtl, allTabs, openWindow } from './window.ts';
 import { tabsByWebContents, type Tab } from './tab.ts';
+import { runCommand } from './commands.ts';
 
 export interface MetricsSnapshot {
   totalWorkingSetMB: number;
@@ -171,6 +172,25 @@ async function runBench(out: string, startedAt: number): Promise<void> {
         update: ctx.filterUpdater.status,
         updateError: ctx.filterUpdater.lastError,
       };
+    } else if (scenario === 'update') {
+      // Packaged-app check of "Check for updates" against the real GitHub release:
+      // check, download and verify. Nothing is opened or installed.
+      const loaded = () => Object.keys(require.cache).some((k) => k.endsWith('app-update.js'));
+      result.updateCodeLoadedBeforeCheck = loaded();
+      result.currentVersion = app.getVersion();
+      const t0 = performance.now();
+      await ctx.updates.check(false);
+      result.checkMs = Math.round(performance.now() - t0);
+      result.updateCodeLoadedAfterCheck = loaded();
+      result.afterCheck = ctx.updates.info.status;
+      if (ctx.updates.info.status === 'available') {
+        const t1 = performance.now();
+        await ctx.updates.download();
+        result.downloadMs = Math.round(performance.now() - t1);
+      }
+      const info = ctx.updates.info;
+      result.update = { ...info, latest: info.latest && { ...info.latest, notes: `${info.latest.notes.length} characters` } };
+      result.file = ctx.updates.downloadedFile;
     } else if (scenario === 'leak') {
       await sleep(settle);
       result.before = snapshot();
@@ -201,7 +221,7 @@ export function installTestHooks(startedAt: number): void {
   }
   if (process.env.TB_TEST_HOOKS === '1' && !app.isPackaged) {
     (globalThis as Record<string, unknown>).__tb = {
-      ctx, BrowserWindowCtl, openWindow, allTabs, snapshot, waitFor, tabsByWebContents, startedAt,
+      ctx, BrowserWindowCtl, openWindow, allTabs, snapshot, waitFor, tabsByWebContents, startedAt, runCommand,
     };
   }
   const out = process.env.TB_BENCH_OUT;

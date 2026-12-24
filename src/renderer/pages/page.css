@@ -114,3 +114,21 @@ body.newtab { background: var(--bg); }
 .lists p { margin: 0 0 6px; }
 .warn { display: flex; align-items: center; gap: 6px; }
 .warn svg { color: var(--accent); flex: none; }
+
+/* About and updates */
+.about-text { display: flex; flex-direction: column; gap: 6px; }
+.about-text .version { margin: 0; font-size: 15px; font-weight: 600; }
+.update { padding: 12px 0 4px; border-top: 1px solid var(--border); margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.update-status { margin: 0; display: flex; align-items: center; gap: 6px; font-weight: 600; min-height: 1em; }
+.update-status:empty { display: none; }
+.update-status svg { color: var(--accent); }
+.update-detail { display: flex; flex-direction: column; gap: 8px; }
+.update-detail:empty { display: none; }
+.update-detail p { margin: 0; line-height: 1.45; }
+.update-detail .notes { margin: 0; max-height: 220px; overflow: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-alt); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.update-detail progress { width: 100%; max-width: 420px; height: 6px; appearance: none; border: 0; border-radius: 3px; background: var(--border); overflow: hidden; }
+.update-detail progress::-webkit-progress-bar { background: var(--border); }
+.update-detail progress::-webkit-progress-value { background: var(--accent); }
+.update-detail .steps { margin: 0; padding-left: 20px; line-height: 1.6; }
+.update-detail .confirm { margin: 0; }
+.update-actions { display: flex; gap: 8px; }

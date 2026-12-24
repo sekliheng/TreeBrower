@@ -21,6 +21,8 @@ export const PRELOAD_PAGE = join(DIST_DIR, 'preload', 'page.js');
 /** Ad blocker's cosmetic-filter preload for web pages (no API exposed to the page). */
 export const PRELOAD_ADBLOCK = join(DIST_DIR, 'preload', 'adblock.js');
 export const FILTER_WORKER = join(DIST_DIR, 'main', 'filter-worker.js');
+/** App update code (network, download, verification); loaded only when an update check runs. */
+export const APP_UPDATE_MODULE = join(DIST_DIR, 'main', 'app-update.js');
 /** Bundled, prebuilt ad blocker engines. */
 export const FILTERS_DIR = join(DIST_DIR, 'filters');
 
@@ -28,6 +30,8 @@ export const UI_SESSION_PARTITION = 'treebrower-ui';
 export const WEB_SESSION_PARTITION = 'persist:web';
 /** In-memory, cookie-less session used only to download filter list updates. */
 export const UPDATER_SESSION_PARTITION = 'treebrower-updates';
+/** In-memory, cookie-less session used only to check for and download TreeBrower updates. */
+export const APP_UPDATE_SESSION_PARTITION = 'treebrower-app-updates';
 
 /** Layout heights in CSS pixels; the UI's CSS uses the same numbers. */
 export const LAYOUT = {

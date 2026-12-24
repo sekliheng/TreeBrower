@@ -68,6 +68,8 @@ export interface UiState {
   find: { open: boolean; active: number; matches: number };
   /** Height of the browser UI strip in CSS pixels, so the UI layout matches the content inset. */
   uiHeight: number;
+  /** A newer TreeBrower version, shown as a dot on the menu button; null when there is none. */
+  updateVersion: string | null;
 }
 
 export interface Suggestion {
@@ -144,6 +146,8 @@ export interface Settings {
   showBookmarksBar: boolean;
   adblockEnabled: boolean;
   adblockMode: AdblockMode;
+  /** Check for a new TreeBrower version once a day in the background. */
+  autoCheckUpdates: boolean;
 }
 
 export type AdblockMode = 'ads' | 'ads-trackers';
@@ -173,3 +177,32 @@ export interface SitePermission {
 
 export type ClearRange = 'hour' | 'day' | 'week' | 'month' | 'all';
 export type ClearKind = 'history' | 'cookies' | 'cache' | 'downloads' | 'permissions' | 'zoom';
+
+/** Where "Check for updates" is: what Settings > About TreeBrower shows. */
+export type UpdateStatus = 'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'ready' | 'error';
+
+export type UpdateProblem = 'offline' | 'rate-limit' | 'bad-response' | 'no-installer' | 'download' | 'verify' | 'install';
+
+export interface UpdateInfo {
+  status: UpdateStatus;
+  /** The running version. */
+  current: string;
+  /** Last successful check (ms since epoch; 0 if never). */
+  lastCheck: number;
+  /** The newer release, when one was found. */
+  latest: { version: string; notes: string; published: number; installer: string; size: number } | null;
+  /** Download progress in bytes, while downloading. */
+  progress: { received: number; total: number } | null;
+  error: { kind: UpdateProblem; message: string; retry: 'check' | 'download' | 'install' } | null;
+  /** How the update is installed here: mac opens the disk image, win runs the installer. */
+  platform: 'mac' | 'win' | 'other';
+  /** "Later" was chosen: the menu dot is hidden until a newer version or a new check. */
+  dismissed: boolean;
+  releasesUrl: string;
+}
+
+/** Answer to an install request: nothing is done while downloads run, unless confirmed. */
+export interface UpdateInstallResult {
+  info: UpdateInfo;
+  runningDownloads: number;
+}

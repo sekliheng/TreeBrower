@@ -7,6 +7,7 @@ A small, fast desktop web browser for macOS and Windows. It runs on the Chromium
 - One tab row, one toolbar row, red accents on calm neutral surfaces, light and dark themes
 - Tabs that go to sleep in the background and wake with their scroll position and back history
 - A built-in ad and tracker blocker that works offline from the first launch
+- "Check for updates" against this repository's GitHub releases, with SHA-256 verification
 - No accounts, sync, extensions, telemetry, AI features or developer tools
 
 ## Download
@@ -42,6 +43,7 @@ See [Code signing](#code-signing) to remove these warnings.
 | Settings | Search engine, homepage, light/dark/system theme, download folder, tab sleep time, clear browsing data |
 | Site permissions | Camera, microphone, location and notifications are asked for per site, and the answer is remembered |
 | Ad and tracker blocker | Blocks ad scripts, frames, images, tracking requests and ad popups; hides empty ad spaces; shield button with a per-page count and a per-site switch; "Ads only" or "Ads and trackers" mode; allowed-sites list; daily filter updates |
+| Updates | Settings → About TreeBrower and the menu check GitHub Releases; a quiet daily check (can be turned off); verified download; a red dot with a label on the menu button when an update exists |
 | Basics | Fullscreen video, printing, right-click menu (back, reload, copy, paste, open link in new tab, save image) |
 
 ### Keyboard shortcuts
@@ -75,6 +77,7 @@ Cmd on macOS, Ctrl on Windows.
 - **Developer tools:** `view-source:`, `chrome:`, `devtools:` and `javascript:` addresses are blocked. DevTools are disabled (`devTools: false`), and their shortcuts do nothing.
 - **Hardened release build:** the release Electron binary has its fuses set: RunAsNode, `NODE_OPTIONS` and `--inspect` are disabled; the app loads only from its own `app.asar`; and that archive's integrity is checked.
 - **Privacy:** no client certificates are sent automatically, no crash reports or metrics are uploaded, and Chromium component updates are off.
+- **Updates:** checks and downloads use their own in-memory session with no cookies or website data, send no user data and contain no GitHub token. Only the Settings page can use the update IPC, and none of its messages carries a URL or a file path. See [Updates](#updates).
 - **No forced shortcuts:** site isolation and the sandbox stay on, and TreeBrower does not use `--single-process`.
 
 ## Ad and tracker blocker
@@ -133,6 +136,31 @@ TreeBrower blocks ads and trackers with [Ghostery's adblocker engine](https://gi
 
 The lists come from Ghostery's mirror (`raw.githubusercontent.com/ghostery/adblocker/…/assets`), the set the library is tested with. Peter Lowe's list, part of the library's default set, is not used.
 
+## Updates
+
+TreeBrower checks this repository's [GitHub releases](https://github.com/sekliheng/TreeBrower/releases) for a newer version. It never installs anything on its own.
+
+- **Where:** *Settings → About TreeBrower* has a **Check for updates** button. **Check for Updates…** in the app menu (macOS) and in the toolbar menu opens that section and starts a check.
+- **Quiet check:** once a day, a few minutes after startup, unless *Check automatically* is turned off. A quiet check never shows an error. When it finds an update, the menu button gets a small red dot with the label **Update**, and nothing pops up.
+- **What a check does:** it asks `https://api.github.com/repos/sekliheng/TreeBrower/releases/latest` (15-second timeout) and compares the release tag with the running version as numbers (`1.10.0` is newer than `1.9.0`). Drafts, pre-releases, the same version and older versions are never offered.
+- **Which file:**
+
+  | Computer | Installer |
+  |---|---|
+  | Windows (x64, and x64 on Windows on Arm) | `TreeBrower-<version>-win-x64.exe` |
+  | Mac with Apple Silicon (also the Intel build running under Rosetta) | `TreeBrower-<version>-mac-arm64.dmg` |
+  | Intel Mac | `TreeBrower-<version>-mac-x64.dmg` |
+
+- **Download:** only after you click **Download update**. The file streams to an `updates` folder in TreeBrower's profile. Only HTTPS addresses of this repository's release files are accepted, and redirects only to `github.com`, `release-assets.githubusercontent.com` or `objects.githubusercontent.com`.
+- **Verification:** the file must have the exact size and SHA-256 that the GitHub API lists for it (the asset's `digest`). If the digest is missing, nothing is downloaded. If the size or digest is wrong, the file is deleted, never opened, and the page links to the releases page. The file is checked again right before it is opened.
+- **Downloaded files are marked like browser downloads**, with the macOS quarantine flag or the Windows "Mark of the Web", so Gatekeeper and SmartScreen check them. TreeBrower never removes those marks.
+- **Install on Windows:** **Restart and install** saves your tabs, starts the installer and quits. Your tabs come back when TreeBrower starts again.
+- **Install on macOS:** builds are ad-hoc signed, so TreeBrower can't replace itself reliably. **Open installer** opens the disk image. Quit TreeBrower, drag the new TreeBrower into *Applications*, choose *Replace*, and open it again. Your tabs are restored.
+- **Running downloads:** if normal downloads are still running, TreeBrower asks before it installs, because quitting stops them.
+- **Cleanup:** update files are deleted the next time TreeBrower starts.
+- **Errors** say what happened (offline, GitHub's rate limit, no installer for this computer, failed download, failed verification), with **Try again** and a link to the releases page.
+- **Cost:** the network and verification code is a separate file (`dist/main/app-update.js`), loaded on the first check, not at startup.
+
 ## Memory and speed
 
 - **Sleeping tabs.** After 10 minutes in the background (configurable), a tab saves its URL, title, favicon, scroll position and navigation history (including Chromium's page state), then its `webContents` is closed so the renderer's memory is freed. Clicking the tab restores it.
@@ -164,15 +192,18 @@ src/
     web-request.ts      the single webRequest pipeline per website session
     adblock/            ad blocker: engine and decisions (adblock.ts), lists and checks (lists.ts),
                         updates (updater.ts, update-worker.ts), preload message checks (messages.ts)
+    update/             app updates: controller.ts (state, daily check, install; always loaded),
+                        runtime.ts (GitHub check, download, SHA-256; built as app-update.js, loaded on use)
     menu.ts, shortcuts.ts, commands.ts, omnibox.ts, favicon.ts, settings.ts
     db/                 SQLite schema, batched writes, history/bookmarks/settings stores
     test-hooks.ts       benchmark mode and development-only test hooks
-  shared/       pure code used by main, renderer and tests (URL parsing, sleep rules, session format)
+  shared/       pure code used by main, renderer and tests (URL parsing, sleep rules, session format,
+                update rules: versions, installer choice, URL checks)
   preload/      ui.ts (browser UI and overlay), page.ts (internal pages); fixed channel lists;
                 adblock.ts (cosmetic filtering for web pages; exposes nothing)
   renderer/     ui/ (tab strip + toolbar), overlay/, pages/ (internal pages), shared/ (theme.css, icons)
 test/
-  unit/         node:test – URL parsing, history, session restore, tab sleep rules
+  unit/         node:test – URL parsing, history, session restore, tab sleep rules, ad blocker, updates
   electron/     integration tests inside the real app, including the 50-tab leak test
 resources/filters/  prebuilt ad blocker engines bundled with the app, and the list versions
 scripts/        build.mjs (esbuild), bench.mjs (benchmarks against the packaged app),
@@ -212,10 +243,10 @@ DevTools are compiled out of release builds. For debugging the browser UI in a d
 
 ```sh
 npm test               # typecheck, unit tests, release build, Electron integration tests
-npm run test:unit      # fast: URL parsing, history, session restore, sleep rules
+npm run test:unit      # fast: URL parsing, history, session restore, sleep rules, update rules
 npm run test:electron  # inside Electron: security, tabs, history, downloads, restore after
                        # kill -9, sleeping tabs, the 50-tab leak test, permissions,
-                       # private windows, certificate errors, the ad blocker
+                       # private windows, certificate errors, the ad blocker, updates
 ```
 
 The integration tests start local HTTP and HTTPS servers and need no internet connection.
@@ -229,6 +260,14 @@ The integration tests start local HTTP and HTTPS servers and need no internet co
   - offline first launch;
   - a damaged or wrong-version saved engine;
   - failed, invalid and good updates.
+- **Update tests** use a local mock of the GitHub API and release downloads (`test/electron/updateserver.cjs`). Only development runs can be pointed at it; a packaged app ignores those settings. They cover:
+  - newer, same, older, draft and pre-release versions (and `1.10.0` against `1.9.0` in the unit tests);
+  - the installer for each system, including Rosetta, checked against the real v1.1.0 file names;
+  - download, verification, the quarantine or Mark-of-the-Web flag, the running-downloads warning and install;
+  - offline, rate limit, bad answers, no installer, redirects away from GitHub, a cancelled download, wrong size, and wrong or missing digest;
+  - quiet daily checks, "Later", Settings states and plain-text notes;
+  - deleting old update files at startup;
+  - that websites and other TreeBrower pages cannot use the update IPC.
 - **Popup tests** can't move a real mouse in a hidden test window, so they send the click through the browser's input path and press the button from script.
 
 ### Ad blocker manual checklist
@@ -242,6 +281,12 @@ Run these on a packaged build. Check that the shield count changes and that noth
 - [ ] **Online video** (for example vimeo.com, a news video): plays and goes fullscreen; pre-roll ads are skipped or blocked.
 - [ ] **Private window:** blocking works. Allowing a site there is forgotten after closing all private windows.
 - [ ] **Settings → Ad blocker:** switch modes, add and remove an allowed site, **Update now** (shows the time, or a failure with the reason).
+
+### Updates manual checklist
+
+- [ ] **Windows:** install an older version, choose **Restart and install**, finish the installer, and check that TreeBrower reopens with its tabs.
+- [ ] **macOS:** choose **Open installer**, quit TreeBrower, drag it into Applications, choose *Replace*, and confirm the new version under *Settings → About TreeBrower*.
+- [ ] Turn the network off and click **Check for updates**: the offline message and **Try again** appear.
 
 ### Benchmarks
 
@@ -259,7 +304,7 @@ npm run dist:win   # release/TreeBrower-<version>-win-x64.exe (build on Windows)
 
 The GitHub Actions workflow (`.github/workflows/build.yml`) builds each installer on its own operating system: macOS on `macos-latest`, Windows on `windows-latest`. Each job typechecks, runs the unit and integration tests, packages the app, benchmarks the packaged app and uploads the installers.
 
-Pushing a tag like `v1.0.1` publishes a GitHub release with both installers and the benchmark results:
+Pushing a tag like `v1.0.1` publishes a GitHub release (its text comes from `RELEASE_NOTES.md`) with both installers and the benchmark results:
 
 ```sh
 npm version patch
@@ -308,6 +353,11 @@ Also keep electron-builder current (`npm install --save-dev --save-exact electro
   - **Assistive technology in cross-site frames:** clicks and key presses always count as user activation, also through screen readers in the top frame. An action made only through assistive technology inside a cross-site frame might not, so a popup from it can be blocked. Turning the site off in the shield fixes it.
   - **Counter after a download link:** a download link resets the counter like a new page does.
   - **Proxy settings:** updates use the system proxy through Electron's network stack, but proxy authentication is not supported (as for websites).
+- **Updates:**
+  - **macOS updates are manual:** ad-hoc signed builds can't replace themselves reliably, so you replace the app in *Applications* yourself. Because the disk image is marked as downloaded, macOS may ask you to confirm opening the new version the first time.
+  - **Windows installer runs with its own window:** **Restart and install** starts the normal installer (not a silent install), and SmartScreen can show its usual prompt for unsigned installers.
+  - **Rate limit:** the GitHub API allows 60 anonymous requests an hour per IP address. People sharing one address (an office, a VPN) can reach it; the error says when to try again.
+  - **Mark of the Web:** Windows only stores it on NTFS drives. If it can't be written, the update stops with a clear error instead of opening an unmarked installer.
 - **Shared memory counting:** memory totals from `app.getAppMetrics()` add up each process's working set. On macOS that counts shared system frameworks once per process. See BENCHMARKS.md.
 
 ## License
