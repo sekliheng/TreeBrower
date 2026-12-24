@@ -208,7 +208,10 @@ focusTest('letters typed right after a tab switch are kept when the switch messa
     await ui(w, "(() => { const a = document.getElementById('address'); a.value = 'old text'; a.select(); return 1; })()");
     // The switch happens now; the letters come after it, but the UI reads them before the
     // message about the switch (as on a slow machine).
-    const at = Date.now();
+    // The same clock the app stamps a switch with (see switchedAt in window.ts); Date.now()
+    // can be tens of milliseconds away from it on a busy machine.
+    const now = () => performance.timeOrigin + performance.now();
+    const at = now();
     await sleep(20);
     assert.equal(await typeKeys('new', sleep, 4), 0);
     await sleep(150);
@@ -220,7 +223,7 @@ focusTest('letters typed right after a tab switch are kept when the switch messa
     await ui(w, "(() => { const a = document.getElementById('address'); a.value = ''; return 1; })()");
     assert.equal(await typeKeys('xyz', sleep, 4), 0);
     await sleep(100);
-    w.ui.webContents.send('ui:focus-omnibox', { tabId: w.active.id, byUser: false, at: Date.now() });
+    w.ui.webContents.send('ui:focus-omnibox', { tabId: w.active.id, byUser: false, at: now() });
     await sleep(150);
     assert.equal(await addressValue(w), '', 'typed before the switch: not carried');
     w.closeTab(other);
