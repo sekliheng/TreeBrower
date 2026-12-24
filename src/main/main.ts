@@ -26,6 +26,9 @@ import { FilterUpdater } from './adblock/updater.ts';
 import { addRequestHandlers } from './web-request.ts';
 import { runCommand } from './commands.ts';
 import { VideoService } from './video/service.ts';
+import { TorrentService } from './torrent/service.ts';
+import { markFromInternet } from './dl/quarantine.ts';
+import { parseMagnet } from '../shared/torrent.ts';
 import { TabMemoryMonitor } from './tab-memory.ts';
 import { sendToRole } from './ipc.ts';
 import { UpdateController } from './update/controller.ts';
@@ -68,6 +71,8 @@ function start(): void {
   app.userAgentFallback = app.userAgentFallback.replace(/\sElectron\/\S+/i, '').replace(/\streebrower\/\S+/i, '');
 
   app.on('second-instance', (_e, argv) => {
+    const magnet = magnetFromArgv(argv);
+    if (magnet) return openMagnetFromSystem(magnet);
     const url = urlFromArgv(argv);
     const w = focusedWindow() ?? [...BrowserWindowCtl.all.values()].find((x) => !x.isPrivate);
     if (w) {
@@ -78,10 +83,36 @@ function start(): void {
     }
   });
 
+  // macOS: a magnet link opened in another app, once TreeBrower is the magnet app.
+  app.on('open-url', (e, url) => {
+    if (!/^magnet:/i.test(url)) return;
+    e.preventDefault();
+    openMagnetFromSystem(url);
+  });
+
   app.whenReady().then(onReady).catch((e) => {
     console.error('Startup failed', e);
     app.exit(1);
   });
+}
+
+function magnetFromArgv(argv: string[]): string | null {
+  for (const a of argv.slice(1)) if (/^magnet:\?/i.test(a) && parseMagnet(a)) return a;
+  return null;
+}
+
+/** Magnet links that arrive before the first window are shown once it exists. */
+let earlyMagnets: string[] | null = [];
+
+function openMagnetFromSystem(url: string): void {
+  if (earlyMagnets) {
+    if (earlyMagnets.length < 5) earlyMagnets.push(url);
+    return;
+  }
+  // Never into a private window: the system does not know which window is private.
+  let w = focusedWindow();
+  if (!w || w.isPrivate) w = [...BrowserWindowCtl.all.values()].find((x) => !x.isPrivate) ?? openWindow({});
+  w.openMagnet(url);
 }
 
 function urlFromArgv(argv: string[]): string | null {
@@ -111,6 +142,8 @@ function configureWebSession(ses: Session, isPrivate: boolean): void {
   ses.setUserAgent(app.userAgentFallback);
   ctx.permissions.install(ses, isPrivate);
   ctx.downloads.install(ses, isPrivate);
+  // First in the pipeline: websites never reach the torrent helper's API on this computer.
+  addRequestHandlers(ses, ctx.torrents.guard());
   // The one shared ad blocker engine; website sessions only, never the UI session.
   addRequestHandlers(ses, ctx.adblock.handlersFor(isPrivate));
   ctx.adblock.installPreload(ses);
@@ -142,6 +175,7 @@ function onLastPrivateWindowClosed(): void {
   ctx.downloads.clearPrivate();
   ctx.adblock.clearPrivate();
   ctx.videos.clearPrivate();
+  ctx.torrents.clearPrivate();
   if (ses) {
     void ses.clearData().catch(() => {});
     void ses.clearCache().catch(() => {});
@@ -175,6 +209,14 @@ async function onReady(): Promise<void> {
     downloadScheduleStop: '07:00',
     lastDownloadsTab: 'manager',
     showVideoButton: true,
+    torrentMaxActive: 3,
+    torrentDownloadLimit: 0,
+    // About 8 Mbit/s: leaves room on most home connections for downloads and browsing.
+    torrentUploadLimit: 1024,
+    torrentSeedMode: 'ratio',
+    torrentSeedRatio: 100,
+    torrentUpnp: true,
+    torrentNoticeSeen: false,
   });
   nativeTheme.themeSource = settings.get('theme');
 
@@ -191,7 +233,15 @@ async function onReady(): Promise<void> {
     permissions: new PermissionManager(stores.site, {
       tabForWebContents,
       promptsChanged: (windowId) => BrowserWindowCtl.all.get(windowId)?.showPermissionPrompt(),
-      confirmExternal: (tab, url, origin) => confirmExternal(tab?.win.win ?? null, url, origin),
+      confirmExternal: (tab, url, origin) => {
+        // A website's magnet link opens TreeBrower's own torrent preview, not another app.
+        if (/^magnet:/i.test(url)) {
+          const w = tab?.win ?? focusedWindow();
+          if (w) w.openMagnet(url);
+          return Promise.resolve(false);
+        }
+        return confirmExternal(tab?.win.win ?? null, url, origin);
+      },
     }),
     downloads: new DownloadManager(stores.downloads, {
       tabForWebContents,
@@ -200,6 +250,12 @@ async function onReady(): Promise<void> {
       changed: notifyDownloadsChanged,
       settings: () => settings.all,
       confirmOpenProgram: confirmOpenProgramDialog,
+      openTorrent: (path, isPrivate) => {
+        if (!ctx.torrents.openFile(path, isPrivate)) return false;
+        const w = focusedWindow();
+        w?.showInternal('treebrower://downloads/#torrents');
+        return true;
+      },
     }),
     sessionStore: new SessionStore(userData),
     sleep: new SleepManager(allTabs, settings.get('sleepMinutes')),
@@ -221,6 +277,14 @@ async function onReady(): Promise<void> {
   ctx.adblock.registerIpc();
   ctx.videos = new VideoService((tab) => tab.win.videoChanged(tab));
   ctx.videos.registerIpc();
+  ctx.torrents = new TorrentService({
+    store: stores.torrents,
+    settings: () => settings.all,
+    downloadDir: () => settings.get('downloadDir'),
+    userData,
+    changed: notifyDownloadsChanged,
+    mark: (path, isPrivate) => markFromInternet(path, '', '', isPrivate),
+  });
   ctx.downloads.askQuit = askQuitDuringDownloads;
   ctx.tabMemory = new TabMemoryMonitor({
     enabled: () => settings.get('showTabMemory'),
@@ -268,6 +332,7 @@ async function onReady(): Promise<void> {
     if (key === 'showTabMemory') ctx.tabMemory.settingChanged();
     if (key === 'showVideoButton') for (const w of BrowserWindowCtl.all.values()) w.scheduleState();
     if (key.startsWith('download') && key !== 'downloadDir') ctx.downloads.settingsChanged();
+    if (key.startsWith('torrent')) ctx.torrents.settingsChanged(key);
     if (key === 'showBookmarksBar') {
       for (const w of BrowserWindowCtl.all.values()) {
         w.layout();
@@ -294,6 +359,13 @@ async function onReady(): Promise<void> {
   ctx.sleep.start();
   // Deletes old update files and schedules the quiet daily check; loads no update code.
   ctx.updates.start();
+  // Torrents that were downloading or seeding start again a few seconds after launch.
+  ctx.torrents.startup();
+  const pending = earlyMagnets ?? [];
+  earlyMagnets = null;
+  const argMagnet = magnetFromArgv(process.argv);
+  if (argMagnet) pending.push(argMagnet);
+  for (const m of pending) openMagnetFromSystem(m);
 
   app.on('activate', () => {
     if (BrowserWindowCtl.all.size === 0) openWindow();
@@ -328,7 +400,7 @@ async function askQuitDuringDownloads(running: number): Promise<boolean> {
 
 app.on('before-quit', (event) => {
   if (!ctx.sessionStore || ctx.quitting) return;
-  const running = ctx.downloads.activeCount;
+  const running = ctx.downloads.activeCount + ctx.torrents.activeCount;
   if (running > 0 && !quitApproved) {
     event.preventDefault();
     if (askingQuit) return;
@@ -346,6 +418,7 @@ app.on('before-quit', (event) => {
     return;
   }
   ctx.downloads.prepareForQuit();
+  ctx.torrents.prepareForQuit();
   const windows = collectSessionForQuit();
   if (windows) ctx.sessionStore.write(windows);
   ctx.quitting = true;
@@ -356,6 +429,8 @@ app.on('before-quit', (event) => {
 });
 
 app.on('will-quit', () => {
+  // Never left running after TreeBrower: also when quitting skipped before-quit.
+  ctx.torrents?.prepareForQuit();
   try {
     ctx.db?.close();
   } catch (e) {

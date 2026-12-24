@@ -9,6 +9,8 @@ const INVOKE = new Set([
   'history:query', 'history:delete', 'history:clear',
   'bookmarks:list', 'bookmarks:add', 'bookmarks:update', 'bookmarks:remove', 'bookmarks:move',
   'downloads:list', 'downloads:action', 'downloads:clear', 'downloads:bulk', 'downloads:details', 'downloads:limit', 'downloads:add', 'downloads:verify', 'downloads:info', 'downloads:set-tab', 'downloads:global-limit',
+  'torrents:info', 'torrents:add-magnet', 'torrents:open-bytes', 'torrents:pick-file', 'torrents:pick-folder', 'torrents:confirm', 'torrents:dismiss', 'torrents:action', 'torrents:notice-seen',
+  'torrents:magnet-app', 'torrents:make-magnet-app',
   'settings:get', 'settings:set', 'settings:pick-download-dir', 'settings:memory', 'perms:reset', 'data:clear',
   'adblock:get', 'adblock:allow', 'adblock:update', 'video:hidden', 'video:unhide',
   'update:get', 'update:check', 'update:download', 'update:cancel', 'update:later', 'update:retry', 'update:install',

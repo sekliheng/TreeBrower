@@ -6,3 +6,4 @@ release/
 .tb-test-*/
 bench-*.json
 bench-results.json
+build-cache/

@@ -40,6 +40,13 @@ const validators: { [K in keyof Settings]: Validator<Settings[K]> } = {
   downloadScheduleStop: clockTime,
   lastDownloadsTab: v.oneOf(['manager', 'torrents'] as const),
   showVideoButton: v.bool(),
+  torrentMaxActive: v.int(1, 10),
+  torrentDownloadLimit: v.int(0, 10_000_000),
+  torrentUploadLimit: v.int(0, 10_000_000),
+  torrentSeedMode: v.oneOf(['ratio', 'finished', 'forever'] as const),
+  torrentSeedRatio: v.int(10, 10_000),
+  torrentUpnp: v.bool(),
+  torrentNoticeSeen: v.bool(),
 };
 
 export class SettingsManager extends EventEmitter<{ change: [key: keyof Settings, settings: Settings] }> {

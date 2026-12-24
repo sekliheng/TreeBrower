@@ -209,6 +209,76 @@ function render(d: SettingsData): void {
     dlStatus,
   );
 
+  // Torrents
+  const tor = card('Torrents', 'download', 'torrents');
+  const torStatus = el('div', 'status');
+  torStatus.setAttribute('aria-live', 'polite');
+  const select = (label: string, options: [number | string, string][], value: number | string, key: keyof Settings, asNumber: boolean): HTMLSelectElement => {
+    const sel = el('select', 'field');
+    sel.setAttribute('aria-label', label);
+    if (!options.some(([v]) => v === value)) options.push([value, typeof value === 'number' ? `${formatBytes(value * 1024)}/s` : String(value)]);
+    for (const [v, t] of options) {
+      const o = el('option', '', t);
+      o.value = String(v);
+      o.selected = v === value;
+      sel.append(o);
+    }
+    sel.addEventListener('change', () => void save(key, asNumber ? Number(sel.value) : sel.value, torStatus));
+    return sel;
+  };
+  const speedOptions = (none: string): [number, string][] => [[0, none], ...[128, 256, 512, 1024, 2048, 5120, 10240, 25600].map((kb): [number, string] => [kb, `${formatBytes(kb * 1024)}/s`])];
+  const torMax = select('Torrents downloading at the same time', Array.from({ length: 10 }, (_x, i): [number, string] => [i + 1, String(i + 1)]), s.torrentMaxActive, 'torrentMaxActive', true);
+  const torDown = select('Torrent download speed limit', speedOptions('No limit'), s.torrentDownloadLimit, 'torrentDownloadLimit', true);
+  const torUp = select('Torrent upload speed limit', speedOptions('No limit'), s.torrentUploadLimit, 'torrentUploadLimit', true);
+  const seedBox = el('div', 'radio-group');
+  const seedMode = select('When a finished torrent stops uploading', [['ratio', 'At a ratio of'], ['finished', 'When it finishes downloading'], ['forever', 'Keep seeding until paused']], s.torrentSeedMode, 'torrentSeedMode', false);
+  const ratio = el('input', 'field narrow');
+  ratio.type = 'number';
+  ratio.min = '0.1';
+  ratio.max = '100';
+  ratio.step = '0.1';
+  ratio.value = (s.torrentSeedRatio / 100).toFixed(1);
+  ratio.setAttribute('aria-label', 'Seeding ratio');
+  ratio.disabled = s.torrentSeedMode !== 'ratio';
+  seedMode.addEventListener('change', () => (ratio.disabled = seedMode.value !== 'ratio'));
+  ratio.addEventListener('change', () => {
+    const n = Math.round(Number(ratio.value) * 100);
+    if (Number.isFinite(n) && n >= 10 && n <= 10_000) void save('torrentSeedRatio', n, torStatus);
+    else torStatus.textContent = 'Choose a ratio from 0.1 to 100.';
+  });
+  seedBox.append(seedMode, ratio);
+  const upnpLabel = el('label', 'check');
+  const upnp = el('input');
+  upnp.type = 'checkbox';
+  upnp.checked = s.torrentUpnp;
+  upnp.addEventListener('change', () => void save('torrentUpnp', upnp.checked, torStatus));
+  upnpLabel.append(upnp, document.createTextNode('Use UPnP'));
+  const magnetBox = el('div', 'radio-group');
+  const magnetState = el('span', 'muted', '');
+  const magnetBtn = el('button', 'btn', 'Make TreeBrower the magnet link app');
+  magnetBtn.type = 'button';
+  const showMagnet = (isDefault: boolean): void => {
+    magnetState.textContent = isDefault ? 'TreeBrower opens magnet links.' : 'Another app, or none, opens magnet links.';
+    magnetBtn.hidden = isDefault;
+  };
+  void tb.invoke<boolean>('torrents:magnet-app').then(showMagnet);
+  magnetBtn.addEventListener('click', async () => {
+    const ok = await tb.invoke<boolean>('torrents:make-magnet-app');
+    showMagnet(ok);
+    torStatus.textContent = ok ? 'Magnet links now open in TreeBrower.' : 'The system did not allow the change. You can choose the app for magnet links in the system settings.';
+  });
+  magnetBox.append(magnetState, magnetBtn);
+  tor.append(
+    setting('Torrents at the same time', 'Others wait in the queue. Seeding torrents do not count.', torMax),
+    setting('Download speed limit', 'For all torrents together.', torDown),
+    setting('Upload speed limit', 'For all torrents together. A limit keeps uploads from slowing down downloads and browsing.', torUp),
+    setting('Stop seeding', 'Seeding uploads a finished torrent to others. A ratio of 1.0 uploads as much as was downloaded.', seedBox),
+    setting('Port forwarding', 'Asks your router to forward the torrent port (UPnP), so more peers can connect.', upnpLabel),
+    setting('Magnet links', 'TreeBrower never makes this change on its own.', magnetBox),
+    el('p', 'muted', 'Torrents are not anonymous: other people in a torrent can see your IP address. Only download content you have the right to download and share.'),
+    torStatus,
+  );
+
   // Performance
   const perf = card('Memory', 'clock');
   const sleepSel = el('select', 'field');
@@ -368,7 +438,7 @@ function render(d: SettingsData): void {
   );
   void tb.invoke<UpdateInfo>('update:get').then((info) => renderUpdate(updBox, info));
 
-  const page = [head, general, adblock, dl, perf, perms];
+  const page = [head, general, adblock, dl, tor, perf, perms];
   if (!d.isPrivate) page.push(clear);
   page.push(about);
   root.replaceChildren(...page);

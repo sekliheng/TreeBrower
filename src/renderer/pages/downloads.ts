@@ -4,6 +4,7 @@
 import { tb, el, dangerButton, iconButton, formatBytes, host, icon, setTitleIcon, VirtualList } from './common.ts';
 import { formatSpeed, formatTimeLeft } from '../../shared/format.ts';
 import type { IconName } from '../shared/icons.ts';
+import { buildTorrentsTab } from './torrents.ts';
 import type { DownloadCategory, DownloadDetails, DownloadProblem, DownloadRow } from '../../shared/types.ts';
 
 const PROBLEM_TEXT: Record<DownloadProblem, string> = {
@@ -547,8 +548,13 @@ function openDetails(id: number, from: string): void {
 
 // ------------------------------------------------------------------ start
 
+// ------------------------------------------------------------------ Torrents
+
+const torrents = buildTorrentsTab(addTab('torrents', 'Torrents'), { setCount: (n) => setCount('torrents', n), root });
+
 root.append(head, tabList, ...tabs.map((t) => t.panel));
 tabs.find((t) => t.id === 'manager')!.shown = () => render();
+tabs.find((t) => t.id === 'torrents')!.shown = () => torrents.shown();
 
 function tabFromHash(): TabId | null {
   const h = location.hash.slice(1);
@@ -562,14 +568,17 @@ async function start(): Promise<void> {
   fillLimits(info.speedLimit);
   const initial = tabFromHash() ?? (tabs.some((t) => t.id === info.tab) ? info.tab : 'manager');
   selectTab(initial, false);
-  await load();
+  await Promise.all([load(), torrents.load()]);
 }
 
 window.addEventListener('hashchange', () => {
   const t = tabFromHash();
   if (t && t !== current) selectTab(t, true);
 });
-tb.on('downloads:changed', () => void load());
+tb.on('downloads:changed', () => {
+  void load();
+  void torrents.load();
+});
 tb.on('settings:changed', () => {
   void tb.invoke<DownloadsInfo>('downloads:info').then((info) => {
     schedule = info.schedule;
@@ -578,6 +587,9 @@ tb.on('settings:changed', () => {
   });
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') void load();
+  if (document.visibilityState === 'visible') {
+    void load();
+    void torrents.load();
+  }
 });
 void start();

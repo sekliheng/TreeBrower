@@ -38,6 +38,12 @@ const DL_PORT = AD_PORT + 2;
 // Video download tests: our own sample videos and pages that play them.
 const videoserver = require('./videoserver.cjs');
 const VIDEO_PORT = AD_PORT + 3;
+// Torrent tests: a local tracker and seeders; the helper runs without DHT, local discovery
+// or port mapping, and stops soon after its last torrent.
+const torrentserver = require('./torrentserver.cjs');
+const TORRENT_PORT = AD_PORT + 4;
+process.env.TB_TORRENT_OFFLINE = '1';
+process.env.TB_TORRENT_IDLE_MS = '1500';
 process.env.TB_UPDATE_API_URL = `http://127.0.0.1:${UPDATE_PORT}/repos/sekliheng/TreeBrower/releases/latest`;
 process.env.TB_UPDATE_ASSET_ORIGIN = `http://127.0.0.1:${UPDATE_PORT}`;
 process.env.TB_UPDATE_CHECK_DELAY_MS = String(24 * 3600 * 1000);
@@ -153,6 +159,8 @@ app.whenReady().then(async () => {
   const upd = await updateserver.start(UPDATE_PORT);
   await dlserver.start(DL_PORT);
   const videoSrv = await videoserver.start(VIDEO_PORT);
+  const torrentSrv = await torrentserver.start(TORRENT_PORT);
+  const torrent = { announce: torrentSrv.announce, base: torrentSrv.base, make: torrentserver.makeTorrent, sample: torrentserver.sample, state: torrentserver.state, benc: torrentserver.benc };
   const video = {
     base: `http://127.0.0.1:${VIDEO_PORT}`, other: `http://video.example.test:${VIDEO_PORT}`, blocked: `http://www.twitch.tv:${VIDEO_PORT}`,
     state: videoserver.state, root: videoserver.ROOT,
@@ -161,7 +169,7 @@ app.whenReady().then(async () => {
   const base = `http://127.0.0.1:${srv.address().port}`;
   const tb = globalThis.__tb;
   await tb.waitFor(() => tb.BrowserWindowCtl.all.size > 0 && [...tb.BrowserWindowCtl.all.values()][0].uiReadyAt > 0, 30000);
-  const ctx = { tb, base, ad, upd, dl, video, // A normal window; earlier tests may have closed them all.
+  const ctx = { tb, base, ad, upd, dl, video, torrent, // A normal window; earlier tests may have closed them all.
     win: () => [...tb.BrowserWindowCtl.all.values()].find((w) => !w.isPrivate && !w.isClosed) ?? tb.openWindow(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), assert };
   let failed = 0;
   console.log(`TAP version 13\n1..${tests.length}`);
@@ -180,6 +188,7 @@ app.whenReady().then(async () => {
   ad.srv.close();
   upd.srv.close();
   videoSrv.close();
+  torrentSrv.close();
   // On Windows the app still holds files in its profile open; leaving the temp folder
   // behind must never keep the test run from exiting.
   try {

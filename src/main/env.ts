@@ -29,6 +29,8 @@ export const APP_UPDATE_MODULE = join(DIST_DIR, 'main', 'app-update.js');
 export const DL_ENGINE_MODULE = join(DIST_DIR, 'main', 'download-engine.js');
 /** Utility process for SHA-256 checks of finished downloads. */
 export const DL_WORKER = join(DIST_DIR, 'main', 'download-worker.js');
+/** Torrent manager and helper control; loaded when torrents are first used. */
+export const TORRENT_MODULE = join(DIST_DIR, 'main', 'torrent-engine.js');
 export const VIDEO_WORKER = join(DIST_DIR, 'main', 'video-worker.js');
 /** Bundled, prebuilt ad blocker engines. */
 export const FILTERS_DIR = join(DIST_DIR, 'filters');

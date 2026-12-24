@@ -268,6 +268,77 @@ export interface Settings {
   lastDownloadsTab: 'manager' | 'torrents';
   /** Show a Download button on videos while they play. */
   showVideoButton: boolean;
+  /** Torrents downloading at the same time; the rest wait. Seeding ones do not count. */
+  torrentMaxActive: number;
+  /** KB per second for all torrents together; 0 means no limit. */
+  torrentDownloadLimit: number;
+  torrentUploadLimit: number;
+  /** When a finished torrent stops uploading. */
+  torrentSeedMode: 'ratio' | 'finished' | 'forever';
+  /** The ratio for torrentSeedMode 'ratio', in hundredths (100 is 1.0). */
+  torrentSeedRatio: number;
+  /** Ask the router to forward the torrent port (UPnP). */
+  torrentUpnp: boolean;
+  /** The note about what torrents share was shown. */
+  torrentNoticeSeen: boolean;
+}
+
+export type TorrentState = 'resolving' | 'queued' | 'downloading' | 'seeding' | 'paused' | 'finished' | 'error';
+
+/** Why a torrent stopped or waits, as far as TreeBrower can tell. */
+export type TorrentProblem = 'no-space' | 'no-folder' | 'no-peers' | 'helper' | 'error';
+
+export interface TorrentRow {
+  id: number;
+  infoHash: string;
+  name: string;
+  folder: string;
+  state: TorrentState;
+  problem: TorrentProblem | null;
+  /** Bytes of the chosen files. */
+  size: number;
+  done: number;
+  downSpeed: number;
+  upSpeed: number;
+  peers: number;
+  /** Seconds; -1 if unknown. */
+  eta: number;
+  /** All bytes uploaded, across restarts. */
+  uploaded: number;
+  files: number;
+  selected: number;
+  /** The torrent's own "private" flag: trackers only, no DHT, peer exchange or local discovery. */
+  privateTorrent: boolean;
+  added: number;
+}
+
+export interface TorrentPreviewFile {
+  index: number;
+  path: string;
+  length: number;
+}
+
+/** Shown before a torrent starts; nothing is downloaded until the person confirms. */
+export interface TorrentPreview {
+  token: string;
+  name: string;
+  size: number;
+  files: TorrentPreviewFile[];
+  folder: string;
+  /** Free bytes in the folder; -1 if unknown. */
+  free: number;
+  privateTorrent: boolean;
+  /** Why it cannot be added, if it cannot. */
+  problem: string | null;
+}
+
+export interface TorrentsInfo {
+  rows: TorrentRow[];
+  helper: 'stopped' | 'starting' | 'running' | 'failed';
+  /** A magnet or .torrent file is waiting for the person's choice. */
+  pending: { token: string; label: string; state: 'resolving' | 'ready' | 'failed'; preview: TorrentPreview | null; error: string | null }[];
+  noticeSeen: boolean;
+  private: boolean;
 }
 
 export type AdblockMode = 'ads' | 'ads-trackers';

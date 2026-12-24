@@ -87,6 +87,7 @@ async function notices(results) {
   const parts = ['TreeBrower third-party notices', '', 'Third-party code bundled into TreeBrower, with where to get its source code and its license.', ''];
   for (const [text, names] of groups) parts.push('='.repeat(78), ...names, '', text, '');
   parts.push('='.repeat(78), FILTER_NOTICE);
+  parts.push('='.repeat(78), 'Torrent helper (rqbit, Apache-2.0) and the Rust crates compiled into it: see rqbit/THIRD-PARTY-NOTICES.txt', 'next to the app (Contents/Resources/rqbit on macOS, resources\\rqbit on Windows).', '');
   await writeFile(join(out, 'THIRD-PARTY-NOTICES.txt'), parts.join('\n'));
   return [...pkgs.keys()];
 }
@@ -111,6 +112,8 @@ async function main() {
         'download-worker': join(src, 'main/dl/worker.ts'),
         // Joins video tracks (Mediabunny); started only while a video download is joined.
         'video-worker': join(src, 'main/dl/remux-worker.ts'),
+        // Torrent list, queue and helper control; loaded on first use (src/main/torrent/service.ts).
+        'torrent-engine': join(src, 'main/torrent/manager.ts'),
       },
       outdir: join(out, 'main'),
       platform: 'node',

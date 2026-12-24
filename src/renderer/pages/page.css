@@ -177,3 +177,29 @@ dialog.details::backdrop { background: rgba(0, 0, 0, 0.35); }
 .sha-form .field { flex: 1; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
 .hash { display: block; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; color: var(--text); }
 .sha .status svg { color: var(--accent); vertical-align: -3px; margin-right: 4px; }
+
+/* downloads page: torrents */
+.panel.dropping { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 8px; }
+.panel > .hint { margin: -6px 0 12px; color: var(--text-muted); font-size: 12px; }
+.note .btn { margin-left: auto; flex: none; }
+.pending-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pending { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
+.pending svg { color: var(--accent); }
+.pending .pending-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.spinner { width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: tb-spin 0.9s linear infinite; flex: none; }
+@keyframes tb-spin { to { transform: rotate(360deg); } }
+dialog.add-torrent { width: min(720px, calc(100vw - 48px)); }
+.folder-row { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.folder-row .folder-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files-head { display: flex; align-items: center; gap: 8px; }
+.files-head h3 { margin: 0 auto 0 0; }
+.file-scroller { height: min(300px, calc(100vh - 420px)); min-height: 120px; border: 1px solid var(--border); border-radius: 8px; }
+.file-row { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; font-size: 12px; border-bottom: 1px solid var(--border); }
+.file-row .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-row .file-size { color: var(--text-muted); font-variant-numeric: tabular-nums; flex: none; }
+.file-row input { accent-color: var(--accent-solid); margin: 0; }
+.dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.confirm-text { margin: 0; line-height: 1.5; }
+.confirm-text svg { color: var(--accent); vertical-align: -3px; }
+.dl .actions .btn.danger { padding: 0 8px; }
+dialog.delete-torrent { width: min(480px, calc(100vw - 48px)); }

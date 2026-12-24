@@ -152,7 +152,7 @@ test('internet mark: Windows zone file and macOS quarantine value', () => {
   assert.match(quarantineValue(Date.UTC(2026, 0, 1)), /^0083;[0-9a-f]{8};TreeBrower;[0-9A-F-]{36}$/);
 });
 
-test('database v2 → v3: existing download history survives the migration', () => {
+test('database v2 → v4: existing download history survives the migrations', () => {
   const dir = mkdtempSync(join(tmpdir(), 'tb-mig-'));
   try {
     const file = join(dir, 'db.sqlite');
@@ -162,6 +162,7 @@ test('database v2 → v3: existing download history survives the migration', () 
     old.close();
     const raw = new DatabaseSync(file);
     raw.exec('DROP TABLE IF EXISTS download_parts');
+    raw.exec('DROP TABLE IF EXISTS torrents');
     // Recreate the 1.3 downloads table exactly.
     raw.exec('DROP TABLE downloads');
     raw.exec(`CREATE TABLE downloads (id INTEGER PRIMARY KEY, url TEXT NOT NULL, filename TEXT NOT NULL, path TEXT NOT NULL, state TEXT NOT NULL,
@@ -181,7 +182,9 @@ test('database v2 → v3: existing download history survives the migration', () 
     const b = rows.find((r) => r.filename === 'b.pdf')!;
     assert.equal(b.problem, 'network');
     assert.equal(b.category, 'documents');
-    assert.equal((db.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version >= 3, true);
+    assert.equal((db.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version, 4);
+    // Version 4 adds the torrent list, empty.
+    assert.equal(createStores(db).torrents.count(), 0);
     db.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

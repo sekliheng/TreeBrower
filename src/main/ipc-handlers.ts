@@ -11,6 +11,7 @@ import { SEARCH_ENGINES, getSearchEngine, internalPageOf } from '../shared/url.t
 import { v, webUrl } from '../shared/validate.ts';
 import type { AdblockInfo, ClearKind, ClearRange, PermissionKind } from '../shared/types.ts';
 import { siteOfInput } from '../shared/site.ts';
+import { MAX_TORRENT_FILE_BYTES, MAX_TORRENT_FILES } from '../shared/torrent.ts';
 import type { Tab } from './tab.ts';
 
 const rect = v.obj({ x: v.num(-10000, 100000), y: v.num(-10000, 100000), width: v.num(0, 100000), height: v.num(0, 100000) });
@@ -67,6 +68,19 @@ const sha256Hex = (x: unknown, p = 'expected'): string => {
   const t = v.str(80)(x, p).trim().toLowerCase();
   if (t !== '' && !/^[0-9a-f]{64}$/.test(t)) throw new Error(`${p}: not a SHA-256`);
   return t;
+};
+
+/** A pending torrent's token: 32 hex characters made in main. */
+const token = (x: unknown, p = 'token'): string => {
+  const t = v.str(32, 32)(x, p);
+  if (!/^[0-9a-f]{32}$/.test(t)) throw new Error(`${p}: bad token`);
+  return t;
+};
+
+/** A dropped .torrent file's bytes (the page never sends a path). */
+const torrentBytes = (x: unknown, p = 'bytes'): Uint8Array => {
+  if (!(x instanceof Uint8Array) || x.length === 0 || x.length > MAX_TORRENT_FILE_BYTES) throw new Error(`${p}: bad torrent file`);
+  return x;
 };
 
 let downloadsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -295,6 +309,41 @@ export function registerIpcHandlers(): void {
     broadcastSettings();
     return true;
   });
+  // ------------------------------------------------------------ torrents
+  onInvoke('torrents:info', ['downloads'], none, (_i, c) => ctx.torrents.info(winOf(c)?.isPrivate ?? false));
+  onInvoke('torrents:add-magnet', ['downloads'], v.obj({ text: v.str(8192, 1) }), ({ text }, c) => ctx.torrents.openMagnet(text.trim(), winOf(c)?.isPrivate ?? false));
+  onInvoke('torrents:open-bytes', ['downloads'], v.obj({ name: v.str(255), bytes: torrentBytes }), ({ name, bytes }, c) => {
+    ctx.torrents.openBytes(new Uint8Array(bytes), name.replace(/[\\/]/g, '_'), winOf(c)?.isPrivate ?? false);
+    return true;
+  });
+  onInvoke('torrents:pick-file', ['downloads'], none, (_i, c) => {
+    const w = winOf(c);
+    return ctx.torrents.pickFile(w?.win ?? null, w?.isPrivate ?? false);
+  });
+  onInvoke('torrents:pick-folder', ['downloads'], v.obj({ token }), async (a, c) => {
+    const w = winOf(c);
+    await ctx.torrents.pickFolder(w?.win ?? null, a.token, w?.isPrivate ?? false);
+    return true;
+  });
+  onInvoke('torrents:confirm', ['downloads'], v.obj({ token, files: v.array(v.int(0, MAX_TORRENT_FILES), MAX_TORRENT_FILES) }), (a, c) =>
+    ctx.torrents.manager().confirm(a.token, a.files, winOf(c)?.isPrivate ?? false),
+  );
+  onInvoke('torrents:dismiss', ['downloads'], v.obj({ token }), (a, c) => {
+    ctx.torrents.manager().dismiss(a.token, winOf(c)?.isPrivate ?? false);
+    return true;
+  });
+  onInvoke('torrents:action', ['downloads'], v.obj({ id: v.int(-1e9, 1e9), action: v.oneOf(['pause', 'resume', 'remove', 'delete', 'show', 'retry'] as const) }), async (a, c) => {
+    await ctx.torrents.manager().action(a.id, a.action, winOf(c)?.isPrivate ?? false);
+    return true;
+  });
+  onInvoke('torrents:notice-seen', ['downloads'], none, () => {
+    ctx.settings.set('torrentNoticeSeen', true);
+    return true;
+  });
+  onInvoke('torrents:magnet-app', ['settings'], none, () => ctx.torrents.isDefaultMagnetApp());
+  // Only from the Settings button; TreeBrower never makes itself the magnet app on its own.
+  onInvoke('torrents:make-magnet-app', ['settings'], none, () => ctx.torrents.makeDefaultMagnetApp() && ctx.torrents.isDefaultMagnetApp());
+
   onInvoke('downloads:clear', ['downloads'], none, (_i, c) => {
     if (winOf(c)?.isPrivate) ctx.downloads.clearPrivate();
     else ctx.downloads.clearList(0);

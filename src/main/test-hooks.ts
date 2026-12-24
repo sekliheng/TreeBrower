@@ -102,6 +102,21 @@ async function openAndLoad(w: BrowserWindowCtl, url: string, activate: boolean):
   return t;
 }
 
+/** Resident memory of another process (the torrent helper), in KB; 0 if unknown. */
+function processRssKB(pid: number): Promise<number> {
+  return new Promise((resolve) => {
+    const { execFile } = require('node:child_process') as typeof import('node:child_process');
+    if (process.platform === 'win32') {
+      execFile('tasklist', ['/fi', `PID eq ${pid}`, '/fo', 'csv', '/nh'], (err, out) => {
+        const m = !err && /"([\d.,\s]+) K"/.exec(out);
+        resolve(m ? Number(m[1]!.replace(/[^\d]/g, '')) : 0);
+      });
+    } else {
+      execFile('ps', ['-o', 'rss=', '-p', String(pid)], (err, out) => resolve(err ? 0 : Number(out.trim()) || 0));
+    }
+  });
+}
+
 /** CPU % averaged over an idle period. The first call resets Chromium's sampling window. */
 async function idleCpu(ms: number): Promise<number> {
   app.getAppMetrics();
@@ -201,6 +216,53 @@ async function runBench(out: string, startedAt: number): Promise<void> {
       const info = ctx.updates.info;
       result.update = { ...info, latest: info.latest && { ...info.latest, notes: `${info.latest.notes.length} characters` } };
       result.file = ctx.updates.downloadedFile;
+    } else if (scenario === 'torrent') {
+      // Packaged-app check of the torrent helper: three torrents from a local seeder
+      // (scripts/bench.mjs), the helper's memory while all three download, and the main
+      // process's memory before and during.
+      const files = (process.env.TB_BENCH_TORRENTS || '').split(',').filter(Boolean);
+      ctx.settings.set('downloadDir', process.env.TB_BENCH_DOWNLOAD_DIR || app.getPath('temp'));
+      ctx.settings.set('torrentSeedMode', 'finished');
+      ctx.settings.set('torrentNoticeSeen', true);
+      await sleep(settle);
+      const loadedBefore = Object.keys(require.cache).some((k) => k.endsWith('torrent-engine.js'));
+      result.torrentCodeLoadedAtStart = loadedBefore;
+      result.mainBefore = await mainMemory();
+      const t0 = performance.now();
+      for (const f of files) ctx.torrents.openFile(f, false);
+      const m = ctx.torrents.manager();
+      await waitFor(() => m.info(false).pending.length === files.length && m.info(false).pending.every((p) => p.state !== 'resolving'), 30_000);
+      for (const p of m.info(false).pending) {
+        if (!p.preview) throw new Error(p.error ?? 'no preview');
+        m.confirm(p.token, p.preview.files.map((x) => x.index), false);
+      }
+      const rss: number[] = [];
+      const mainDuring: number[] = [];
+      let allActiveSamples = 0;
+      const deadline = Date.now() + 150_000;
+      while (Date.now() < deadline) {
+        await sleep(500);
+        const info = m.info(false);
+        const pid = m.helperPids().normal;
+        if (pid) {
+          const kb = await processRssKB(pid);
+          if (kb > 0) rss.push(kb);
+        }
+        if (info.rows.filter((r) => r.state === 'downloading').length === files.length) {
+          allActiveSamples++;
+          mainDuring.push((await process.getProcessMemoryInfo()).private);
+        }
+        if (info.rows.length === files.length && info.rows.every((r) => r.state === 'finished')) break;
+      }
+      result.downloadMs = Math.round(performance.now() - t0);
+      result.rows = m.info(false).rows.map((r) => ({ name: r.name, state: r.state, size: r.size, done: r.done, folder: r.folder }));
+      result.helperPeakRssMB = Math.round((Math.max(0, ...rss) / 1024) * 10) / 10;
+      result.helperRssSamples = rss.length;
+      result.samplesWithAllThreeActive = allActiveSamples;
+      result.mainPeakPrivateDuringMB = mainDuring.length ? Math.round((Math.max(...mainDuring) / 1024) * 10) / 10 : null;
+      // The helper stops on its own once nothing downloads or seeds.
+      await waitFor(() => m.helperPids().normal === null, 20_000).catch(() => {});
+      result.helperStoppedWhenIdle = m.helperPids().normal === null;
     } else if (scenario === 'leak') {
       await sleep(settle);
       result.before = snapshot();

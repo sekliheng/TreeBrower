@@ -24,7 +24,7 @@ function defaultApp() {
 const app = args.app || defaultApp();
 const runs = Number(args.runs || 5);
 const outFile = args.out || 'bench-results.json';
-// --only startup,blank,restore,sleep,leak,pageload runs a subset (default: all).
+// --only startup,blank,restore,sleep,leak,pageload,torrent runs a subset (default: all).
 const only = args.only ? new Set(args.only.split(',')) : null;
 const want = (name) => !only || only.has(name);
 // --adblock off: blocker turned off (engine loaded, nothing blocked).
@@ -205,6 +205,47 @@ if (want('pageload')) {
   removeProfile(profile);
 }
 
+// 7. Torrents: three torrents at once from a local tracker and seeders (our own sample
+// files), with the real helper inside the packaged app. Checks every file's SHA-256.
+if (want('torrent')) {
+  const { createRequire } = await import('node:module');
+  const ts = createRequire(import.meta.url)('../test/electron/torrentserver.cjs');
+  const { createHash } = await import('node:crypto');
+  const { mkdirSync } = await import('node:fs');
+  const port = 20000 + Math.floor(Math.random() * 40000);
+  const srv = await ts.start(port, 3);
+  // A little slower than the loopback allows, so all three are active together for a while.
+  ts.state.blockDelayMs = 4;
+  const dir = mkdtempSync(join(tmpdir(), 'tb-bench-torrents-'));
+  const dlDir = join(dir, 'downloads');
+  mkdirSync(dlDir);
+  const made = [0, 1, 2].map((i) => ts.makeTorrent({
+    name: `bench-${i}`,
+    files: [{ path: ['part-a.bin'], data: ts.sample(24 * 1048576, i * 3 + 1) }, { path: ['part-b.bin'], data: ts.sample(8 * 1048576, i * 3 + 2) }],
+    pieceLength: 256 * 1024,
+    tracker: srv.announce,
+  }));
+  const paths = made.map((t, i) => {
+    const f = join(dir, `bench-${i}.torrent`);
+    writeFileSync(f, t.torrent);
+    return f;
+  });
+  const profile = fresh();
+  const r = await launch({
+    TB_NO_RESTORE: '1', TB_BENCH_SCENARIO: 'torrent', TB_BENCH_SETTLE_MS: '2000', TB_TORRENT_OFFLINE: '1',
+    TB_BENCH_TORRENTS: paths.join(','), TB_BENCH_DOWNLOAD_DIR: dlDir,
+  }, profile);
+  const sha = (b) => createHash('sha256').update(b).digest('hex');
+  const verified = made.every((t) => t.files.every((f) => {
+    const p = join(dlDir, t.name, ...f.path);
+    return existsSync(p) && sha(readFileSync(p)) === sha(f.data);
+  }));
+  results.torrent = { ...r, filesVerified: verified, totalMB: Math.round(made.reduce((s, t) => s + t.data.length, 0) / 1048576) };
+  srv.close();
+  removeProfile(profile);
+  rmSync(dir, { recursive: true, force: true });
+}
+
 server.close();
 writeFileSync(outFile, JSON.stringify(results, null, 2));
 
@@ -217,4 +258,8 @@ if (results.restore1) console.log(`Restore 1 tab: ${mb(results.restore1.metrics)
 if (results.sleep) console.log(`Sleep 10 tabs: ${mb(results.sleep.before)} → ${mb(results.sleep.after)} (${results.sleep.sleptTabs} slept)`);
 if (results.leak) console.log(`Leak, 50 tabs opened and closed: ${mb(results.leak.before)} → ${mb(results.leak.after)}`);
 if (results.pageload) console.log(`Ad-heavy page: load median ${results.pageload.medianLoadMs} ms (${results.pageload.loadMs.join(', ')}); ${mb(results.pageload.metrics)}, ${results.pageload.metrics.processes.length} processes, idle CPU ${results.pageload.idleCpuPercent}%`);
+if (results.torrent) {
+  const t = results.torrent;
+  console.log(`Torrents, 3 at once (${t.totalMB} MB, local seeder): ${t.error ? `ERROR ${t.error}` : `${t.downloadMs} ms, helper peak ${t.helperPeakRssMB} MB, main during ${t.mainPeakPrivateDuringMB} MB (before ${t.mainBefore?.privateMB} MB), files verified: ${t.filesVerified}, helper stopped when idle: ${t.helperStoppedWhenIdle}`}`);
+}
 console.log(`\nRaw results: ${outFile}`);

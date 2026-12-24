@@ -2,6 +2,7 @@
 import type { Database } from './database.ts';
 import type {
   Bookmark, ClearRange, DownloadEngine, DownloadNotice, DownloadProblem, DownloadRow, HistoryRow, PermissionKind, ShaState, SitePermission,
+  TorrentProblem, TorrentState,
 } from '../../shared/types.ts';
 import { categoryOf } from '../dl/ranges.ts';
 
@@ -515,6 +516,141 @@ function toRow(r: StoredDownload): DownloadRow {
   };
 }
 
+/** One chosen file of a torrent: its index in the torrent and its path parts inside the folder. */
+export interface TorrentFileEntry {
+  index: number;
+  parts: string[];
+  length: number;
+}
+
+/** A torrent as TreeBrower keeps it; the helper keeps the pieces. */
+export interface StoredTorrent {
+  id: number;
+  infoHash: string;
+  name: string;
+  folder: string;
+  onlyFiles: number[];
+  paths: TorrentFileEntry[];
+  ownFolder: boolean;
+  files: number;
+  size: number;
+  done: number;
+  uploaded: number;
+  state: TorrentState;
+  problem: TorrentProblem | null;
+  privateTorrent: boolean;
+  source: Uint8Array;
+  sourceKind: 'magnet' | 'torrent';
+  added: number;
+}
+
+interface TorrentDbRow {
+  id: number;
+  info_hash: string;
+  name: string;
+  folder: string;
+  only_files: string;
+  paths: string;
+  own_folder: number;
+  files: number;
+  size: number;
+  done: number;
+  uploaded: number;
+  state: string;
+  problem: string;
+  private_flag: number;
+  source: Uint8Array | null;
+  source_kind: string;
+  added: number;
+}
+
+const TORRENT_STATES = new Set<TorrentState>(['queued', 'downloading', 'seeding', 'paused', 'finished', 'error']);
+const TORRENT_PROBLEMS = new Set<TorrentProblem>(['no-space', 'no-folder', 'no-peers', 'helper', 'error']);
+
+function parseJson<T>(s: string, fallback: T): T {
+  try {
+    return JSON.parse(s) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export class TorrentStore {
+  private readonly db: Database;
+  constructor(db: Database) {
+    this.db = db;
+  }
+
+  insert(t: Omit<StoredTorrent, 'id'>): number {
+    return this.db.run(
+      'INSERT INTO torrents (info_hash, name, folder, only_files, paths, own_folder, files, size, done, uploaded, state, problem, private_flag, source, source_kind, added) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      t.infoHash, t.name, t.folder, JSON.stringify(t.onlyFiles), JSON.stringify(t.paths), t.ownFolder ? 1 : 0, t.files, t.size, t.done, t.uploaded,
+      t.state, t.problem ?? '', t.privateTorrent ? 1 : 0, t.source, t.sourceKind, t.added,
+    ).lastInsertRowid;
+  }
+
+  /** Progress, state and upload total; batched with other writes. */
+  update(t: Pick<StoredTorrent, 'id' | 'done' | 'uploaded' | 'state' | 'problem'>): void {
+    this.db.enqueue('UPDATE torrents SET done = ?, uploaded = ?, state = ?, problem = ? WHERE id = ?', t.done, t.uploaded, t.state, t.problem ?? '', t.id);
+  }
+
+  remove(id: number): void {
+    this.db.run('DELETE FROM torrents WHERE id = ?', id);
+  }
+
+  byHash(infoHash: string): StoredTorrent | null {
+    const r = this.db.get<TorrentDbRow>('SELECT * FROM torrents WHERE info_hash = ?', infoHash);
+    return r ? toTorrent(r) : null;
+  }
+
+  list(): StoredTorrent[] {
+    return this.db.all<TorrentDbRow>('SELECT * FROM torrents ORDER BY added DESC, id DESC').map(toTorrent);
+  }
+
+  count(): number {
+    return this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM torrents')?.n ?? 0;
+  }
+
+  /** Torrents that should be running or waiting to run: their helper starts at launch. */
+  activeCount(): number {
+    return this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM torrents WHERE state IN ('queued', 'downloading', 'seeding')")?.n ?? 0;
+  }
+
+  clear(): void {
+    this.db.run('DELETE FROM torrents');
+  }
+}
+
+function isFileEntry(x: unknown): x is TorrentFileEntry {
+  if (!x || typeof x !== 'object') return false;
+  const f = x as TorrentFileEntry;
+  return Number.isSafeInteger(f.index) && Number.isSafeInteger(f.length) && Array.isArray(f.parts) && f.parts.every((c) => typeof c === 'string');
+}
+
+function toTorrent(r: TorrentDbRow): StoredTorrent {
+  const onlyFiles = parseJson<unknown>(r.only_files, []);
+  const paths = parseJson<unknown>(r.paths, []);
+  return {
+    id: r.id,
+    infoHash: r.info_hash,
+    name: r.name,
+    folder: r.folder,
+    onlyFiles: Array.isArray(onlyFiles) ? onlyFiles.filter((x): x is number => Number.isSafeInteger(x)) : [],
+    paths: Array.isArray(paths) ? paths.filter(isFileEntry) : [],
+    ownFolder: r.own_folder === 1,
+    files: r.files,
+    size: r.size,
+    done: r.done,
+    uploaded: r.uploaded,
+    state: TORRENT_STATES.has(r.state as TorrentState) ? (r.state as TorrentState) : 'paused',
+    problem: TORRENT_PROBLEMS.has(r.problem as TorrentProblem) ? (r.problem as TorrentProblem) : null,
+    privateTorrent: r.private_flag === 1,
+    source: r.source ?? new Uint8Array(),
+    sourceKind: r.source_kind === 'magnet' ? 'magnet' : 'torrent',
+    added: r.added,
+  };
+}
+
 export interface Stores {
   history: HistoryStore;
   favicons: FaviconStore;
@@ -522,6 +658,7 @@ export interface Stores {
   site: SiteSettingsStore;
   settings: SettingsStore;
   downloads: DownloadStore;
+  torrents: TorrentStore;
 }
 
 export function createStores(db: Database): Stores {
@@ -533,5 +670,6 @@ export function createStores(db: Database): Stores {
     site: new SiteSettingsStore(db),
     settings: new SettingsStore(db),
     downloads: new DownloadStore(db),
+    torrents: new TorrentStore(db),
   };
 }

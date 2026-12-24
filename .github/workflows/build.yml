@@ -42,6 +42,25 @@ jobs:
       - name: Install
         run: npm ci
 
+      # ---- Torrent helper: rqbit, built from its pinned source release (SHA-256 checked).
+      - name: Cache torrent helper
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-cache/rqbit
+            ~/.cargo/registry/cache
+          key: rqbit-${{ runner.os }}-${{ hashFiles('scripts/build-rqbit.mjs') }}
+
+      - name: Build torrent helper (macOS arm64 + x64)
+        if: matrix.target == 'mac'
+        run: |
+          node scripts/build-rqbit.mjs --arch arm64
+          node scripts/build-rqbit.mjs --arch x64
+
+      - name: Build torrent helper (Windows x64)
+        if: matrix.target == 'win'
+        run: node scripts/build-rqbit.mjs --arch x64
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -81,6 +100,26 @@ jobs:
           CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npx electron-builder --win --x64 --publish never
+
+      # The helper must be inside each packaged app, start, and (macOS) carry a valid signature.
+      - name: Check the torrent helper in the packaged app (macOS)
+        if: matrix.target == 'mac'
+        run: |
+          for app in release/mac-arm64/TreeBrower.app release/mac/TreeBrower.app; do
+            helper="$app/Contents/Resources/rqbit/rqbit"
+            test -x "$helper"
+            codesign --verify --strict --verbose=2 "$helper"
+            codesign --verify --deep --strict "$app"
+            file "$helper"
+          done
+          release/mac-arm64/TreeBrower.app/Contents/Resources/rqbit/rqbit --version
+
+      - name: Check the torrent helper in the packaged app (Windows)
+        if: matrix.target == 'win'
+        shell: bash
+        run: |
+          test -f release/win-unpacked/resources/rqbit/rqbit.exe
+          release/win-unpacked/resources/rqbit/rqbit.exe --version
 
       - name: Benchmark the packaged app
         timeout-minutes: 30

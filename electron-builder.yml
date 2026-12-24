@@ -12,6 +12,17 @@ files:
   # Everything is bundled into dist/ by esbuild; no node_modules are shipped.
   - "!node_modules/**"
 asar: true
+# The torrent helper (rqbit), built by scripts/build-rqbit.mjs for each system. A program
+# cannot run from inside the asar archive, so it goes next to it, in Resources/rqbit.
+extraResources:
+  - from: build-cache/rqbit/${platform}-${arch}
+    to: rqbit
+    filter:
+      - rqbit
+      - rqbit.exe
+  # Its license and the licenses of the Rust crates compiled into it (scripts/rqbit-notices.mjs).
+  - from: resources/rqbit/THIRD-PARTY-NOTICES.txt
+    to: rqbit/THIRD-PARTY-NOTICES.txt
 compression: maximum
 # Only the locales TreeBrower needs; Chromium ships ~55 otherwise.
 electronLanguages:
@@ -42,6 +53,11 @@ mac:
     NSCameraUsageDescription: Websites you allow can use your camera.
     NSMicrophoneUsageDescription: Websites you allow can use your microphone.
     NSLocationUsageDescription: Websites you allow can use your location.
+    # Lets the system offer TreeBrower for magnet links. TreeBrower becomes the magnet app
+    # only when the person chooses it in Settings.
+    CFBundleURLTypes:
+      - CFBundleURLName: Magnet link
+        CFBundleURLSchemes: [magnet]
 dmg:
   title: TreeBrower ${version}
 win:

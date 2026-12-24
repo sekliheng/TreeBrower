@@ -369,6 +369,40 @@ export class BrowserWindowCtl {
   }
 
   /** Open a link next to the current tab. */
+  /** Downloads and torrents together, for the toolbar's downloads button. */
+  private downloadSummary(): UiState['downloads'] {
+    const d = ctx.downloads.totals(this.isPrivate);
+    const t = ctx.torrents.summary(this.isPrivate);
+    const active = d.active + t.active;
+    const total = d.total + t.size;
+    const unknown = d.unknown || (t.active > 0 && t.size === 0);
+    return { active, progress: active === 0 ? 0 : unknown || total === 0 ? -1 : (d.received + t.done) / total, speed: d.speed + t.speed };
+  }
+
+  /** Shows an internal page: its open tab if there is one, else the new tab or a new one. */
+  showInternal(url: string): void {
+    const existing = this.tabs.find((t) => t.url.split('#')[0] === url.split('#')[0]);
+    if (existing) {
+      this.setActive(existing);
+      existing.navigate(url);
+      return;
+    }
+    const t = this.active;
+    if (t && t.url === NEW_TAB_URL && !t.canGoBack()) t.navigate(url);
+    else this.openInNewTab(url, true);
+  }
+
+  /**
+   * A magnet link (a website's link, the address bar or the system): the Torrents tab
+   * shows what it contains, and nothing downloads until the person confirms there.
+   */
+  openMagnet(url: string): boolean {
+    if (!ctx.torrents.openMagnet(url, this.isPrivate)) return false;
+    this.showInternal('treebrower://downloads/#torrents');
+    this.focus();
+    return true;
+  }
+
   openInNewTab(url: string, activate: boolean, userStarted = false): Tab {
     const idx = this.active ? this.tabs.indexOf(this.active) + 1 : this.tabs.length;
     return this.addTab({ url, index: idx, activate, userStarted });
@@ -503,6 +537,10 @@ export class BrowserWindowCtl {
       return { action: 'deny' };
     }
     if (scheme === 'treebrower') return { action: 'deny' };
+    if (scheme === 'magnet') {
+      setImmediate(() => this.openMagnet(url));
+      return { action: 'deny' };
+    }
     if (scheme && !['http', 'https', 'about', 'blob', 'data'].includes(scheme)) {
       void openExternalWithConfirm(this.win, url, opener.url);
       return { action: 'deny' };
@@ -551,7 +589,8 @@ export class BrowserWindowCtl {
       case 'blocked':
         return;
       case 'external':
-        void openExternalWithConfirm(this.win, parsed.url);
+        if (parsed.scheme === 'magnet') this.openMagnet(parsed.url);
+        else void openExternalWithConfirm(this.win, parsed.url);
         return;
       case 'view-source':
         // Typed or pasted by the user into the address bar or new tab page.
@@ -611,7 +650,7 @@ export class BrowserWindowCtl {
       bookmarksBar: ctx.settings.get('showBookmarksBar')
         ? bookmarks.slice(0, 60).map((b) => ({ id: b.id, title: b.title, url: b.url, favicon: b.favicon }))
         : [],
-      downloads: ctx.downloads.summary(this.isPrivate),
+      downloads: this.downloadSummary(),
       find: { open: this.findOpen, active: this.findResult.active, matches: this.findResult.matches },
       uiHeight: this.uiHeight(),
       updateVersion: ctx.updates?.badge ?? null,

@@ -132,6 +132,8 @@ export interface DownloadHost {
   settings(): Readonly<Settings>;
   /** Asks before opening a program; tests replace it. */
   confirmOpenProgram(filename: string): Promise<boolean>;
+  /** A finished .torrent file: TreeBrower shows what it contains instead of another app. */
+  openTorrent(path: string, isPrivate: boolean): boolean;
 }
 
 export class DownloadManager {
@@ -896,7 +898,8 @@ export class DownloadManager {
     return this.store.list().map((r) => this.withLive(r));
   }
 
-  summary(isPrivate: boolean): DownloadSummary {
+  /** Running downloads together; torrents are added by the caller (window state). */
+  totals(isPrivate: boolean): { active: number; received: number; total: number; unknown: boolean; speed: number } {
     let active = 0;
     let received = 0;
     let total = 0;
@@ -911,7 +914,12 @@ export class DownloadManager {
       if (r.total > 0) total += r.total;
       else unknown = true;
     }
-    return { active, progress: active === 0 ? 0 : unknown || total === 0 ? -1 : received / total, speed };
+    return { active, received, total, unknown, speed };
+  }
+
+  summary(isPrivate: boolean): DownloadSummary {
+    const t = this.totals(isPrivate);
+    return { active: t.active, progress: t.active === 0 ? 0 : t.unknown || t.total === 0 ? -1 : t.received / t.total, speed: t.speed };
   }
 
   details(id: number, isPrivate: boolean): DownloadDetails | null {
@@ -981,7 +989,7 @@ export class DownloadManager {
         }
         break;
       case 'open':
-        if (row.state === 'completed' && existsSync(row.path)) void this.openFile(row.path, row.filename);
+        if (row.state === 'completed' && existsSync(row.path)) void this.openFile(row.path, row.filename, isPrivate);
         break;
       case 'show':
         if (existsSync(row.path)) shell.showItemInFolder(row.path);
@@ -1224,9 +1232,10 @@ export class DownloadManager {
     return this.marks.get(path) ?? Promise.resolve();
   }
 
-  private async openFile(path: string, filename: string): Promise<void> {
+  private async openFile(path: string, filename: string, isPrivate: boolean): Promise<void> {
     // Never opened on its own: only from the Open button, and programs ask first.
     await this.marks.get(path);
+    if (/\.torrent$/i.test(filename) && this.host.openTorrent(path, isPrivate)) return;
     if (isProgram(filename) && !(await this.host.confirmOpenProgram(filename))) return;
     await shell.openPath(path);
   }

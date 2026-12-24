@@ -2,7 +2,7 @@
 // so the same code runs under plain Node in unit tests.
 import { DatabaseSync, type StatementSync, type SQLInputValue } from 'node:sqlite';
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const MIGRATIONS: Record<number, string> = {
   1: `
@@ -95,6 +95,31 @@ const MIGRATIONS: Record<number, string> = {
       pos INTEGER NOT NULL,
       PRIMARY KEY (download_id, start)
     ) WITHOUT ROWID;
+  `,
+  // Torrents. The helper (rqbit) keeps the pieces it has; this is TreeBrower's list, the
+  // person's choices, and the upload total across restarts.
+  4: `
+    CREATE TABLE torrents (
+      id INTEGER PRIMARY KEY,
+      info_hash TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      folder TEXT NOT NULL,
+      only_files TEXT NOT NULL DEFAULT '',
+      -- The chosen files, as JSON lists of path parts inside folder.
+      paths TEXT NOT NULL DEFAULT '[]',
+      -- TreeBrower made folder for this torrent (Remove and delete files removes it if empty).
+      own_folder INTEGER NOT NULL DEFAULT 0,
+      files INTEGER NOT NULL DEFAULT 0,
+      size INTEGER NOT NULL DEFAULT 0,
+      done INTEGER NOT NULL DEFAULT 0,
+      uploaded INTEGER NOT NULL DEFAULT 0,
+      state TEXT NOT NULL,
+      problem TEXT NOT NULL DEFAULT '',
+      private_flag INTEGER NOT NULL DEFAULT 0,
+      source BLOB,
+      source_kind TEXT NOT NULL DEFAULT '',
+      added INTEGER NOT NULL
+    );
   `,
 };
 

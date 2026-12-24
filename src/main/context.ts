@@ -13,6 +13,7 @@ import type { FilterUpdater } from './adblock/updater.ts';
 import type { UpdateController } from './update/controller.ts';
 import type { TabMemoryMonitor } from './tab-memory.ts';
 import type { VideoService } from './video/service.ts';
+import type { TorrentService } from './torrent/service.ts';
 
 export interface AppContext {
   db: Database;
@@ -31,6 +32,7 @@ export interface AppContext {
   updates: UpdateController;
   tabMemory: TabMemoryMonitor;
   videos: VideoService;
+  torrents: TorrentService;
   quitting: boolean;
 }
 
