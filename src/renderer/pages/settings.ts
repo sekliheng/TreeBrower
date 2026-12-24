@@ -118,7 +118,67 @@ function render(d: SettingsData): void {
     path.title = r.downloadDir;
   });
   pathBox.append(path, change);
-  dl.append(setting('Download folder', null, pathBox));
+  const dlStatus = el('div', 'status');
+  dlStatus.setAttribute('aria-live', 'polite');
+
+  const maxActive = el('select', 'field');
+  maxActive.setAttribute('aria-label', 'Downloads at the same time');
+  for (let n = 1; n <= 10; n++) {
+    const o = el('option', '', String(n));
+    o.value = String(n);
+    o.selected = n === s.downloadsMaxActive;
+    maxActive.append(o);
+  }
+  maxActive.addEventListener('change', () => void save('downloadsMaxActive', Number(maxActive.value), dlStatus));
+
+  const limit = el('select', 'field');
+  limit.setAttribute('aria-label', 'Download speed limit');
+  const limits = [0, 256, 512, 1024, 2048, 5120, 10240, 25600, 51200];
+  if (!limits.includes(s.downloadSpeedLimit)) limits.push(s.downloadSpeedLimit);
+  for (const kb of limits.sort((a, b) => a - b)) {
+    const o = el('option', '', kb === 0 ? 'No limit' : `${formatBytes(kb * 1024)}/s`);
+    o.value = String(kb);
+    o.selected = kb === s.downloadSpeedLimit;
+    limit.append(o);
+  }
+  limit.addEventListener('change', () => void save('downloadSpeedLimit', Number(limit.value), dlStatus));
+
+  const sched = el('div', 'radio-group');
+  const schedLab = el('label', 'check');
+  const schedOn = el('input');
+  schedOn.type = 'checkbox';
+  schedOn.checked = s.downloadScheduleEnabled;
+  schedLab.append(schedOn, document.createTextNode('From'));
+  const time = (value: string, label: string): HTMLInputElement => {
+    const t = el('input', 'field time');
+    t.type = 'time';
+    t.value = value;
+    t.required = true;
+    t.setAttribute('aria-label', label);
+    return t;
+  };
+  const start = time(s.downloadScheduleStart, 'Queue start time');
+  const stop = time(s.downloadScheduleStop, 'Queue stop time');
+  const syncSched = (): void => {
+    start.disabled = stop.disabled = !schedOn.checked;
+  };
+  syncSched();
+  schedOn.addEventListener('change', () => {
+    syncSched();
+    void save('downloadScheduleEnabled', schedOn.checked, dlStatus);
+  });
+  start.addEventListener('change', () => start.value && void save('downloadScheduleStart', start.value, dlStatus));
+  stop.addEventListener('change', () => stop.value && void save('downloadScheduleStop', stop.value, dlStatus));
+  sched.append(schedLab, start, el('span', '', 'to'), stop);
+
+  dl.id = 'downloads';
+  dl.append(
+    setting('Download folder', null, pathBox),
+    setting('Downloads at the same time', 'Others wait in the queue.', maxActive),
+    setting('Speed limit', 'For all downloads together. Each download can also have its own limit.', limit),
+    setting('Schedule', 'Queued downloads run only in this time window, while TreeBrower is open. "Start now" skips it.', sched),
+    dlStatus,
+  );
 
   // Performance
   const perf = card('Memory', 'clock');

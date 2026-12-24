@@ -10,6 +10,10 @@ const { app } = require('electron');
 const root = path.join(__dirname, '..', '..');
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-e2e-'));
 process.env.TB_USER_DATA = profile;
+// Downloads go to a folder inside the test profile, never the user's real Downloads folder.
+const downloadsDir = path.join(profile, 'Downloads');
+fs.mkdirSync(downloadsDir);
+app.setPath('downloads', downloadsDir);
 process.env.TB_TEST_HOOKS = '1';
 process.env.TB_NO_RESTORE = '1';
 process.env.TB_HIDDEN = process.env.TB_SHOW === '1' ? '0' : '1';

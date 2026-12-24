@@ -38,6 +38,7 @@ const validators: { [K in keyof Settings]: Validator<Settings[K]> } = {
   downloadScheduleEnabled: v.bool(),
   downloadScheduleStart: clockTime,
   downloadScheduleStop: clockTime,
+  lastDownloadsTab: v.oneOf(['manager', 'torrents'] as const),
 };
 
 export class SettingsManager extends EventEmitter<{ change: [key: keyof Settings, settings: Settings] }> {

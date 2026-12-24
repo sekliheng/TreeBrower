@@ -218,6 +218,8 @@ export interface Settings {
   /** "HH:MM", local time. */
   downloadScheduleStart: string;
   downloadScheduleStop: string;
+  /** The downloads page tab shown last. */
+  lastDownloadsTab: 'manager' | 'torrents';
 }
 
 export type AdblockMode = 'ads' | 'ads-trackers';

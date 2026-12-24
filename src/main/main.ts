@@ -169,6 +169,7 @@ async function onReady(): Promise<void> {
     downloadScheduleEnabled: false,
     downloadScheduleStart: '02:00',
     downloadScheduleStop: '07:00',
+    lastDownloadsTab: 'manager',
   });
   nativeTheme.themeSource = settings.get('theme');
 

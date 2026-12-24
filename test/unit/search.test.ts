@@ -8,7 +8,7 @@ import type { Settings } from '../../src/shared/types.ts';
 const DEFAULTS: Settings = {
   searchEngine: DEFAULT_SEARCH_ENGINE, homepage: 'treebrower://newtab/', theme: 'system', downloadDir: '/tmp', sleepMinutes: 10,
   showBookmarksBar: false, adblockEnabled: true, adblockMode: 'ads-trackers', autoCheckUpdates: true, showTabMemory: true,
-  downloadsMaxActive: 3, downloadSpeedLimit: 0, downloadScheduleEnabled: false, downloadScheduleStart: '02:00', downloadScheduleStop: '07:00',
+  downloadsMaxActive: 3, downloadSpeedLimit: 0, downloadScheduleEnabled: false, downloadScheduleStart: '02:00', downloadScheduleStop: '07:00', lastDownloadsTab: 'manager',
 };
 
 /** An in-memory stand-in for the SQLite settings table. */

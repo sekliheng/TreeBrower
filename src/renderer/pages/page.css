@@ -133,3 +133,47 @@ body.newtab { background: var(--bg); }
 .update-detail .steps { margin: 0; padding-left: 20px; line-height: 1.6; }
 .update-detail .confirm { margin: 0; }
 .update-actions { display: flex; gap: 8px; }
+
+/* downloads page: tabs */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
+.tabs .tab { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-muted); font: inherit; font-weight: 600; cursor: pointer; margin-bottom: -1px; }
+.tabs .tab:hover { color: var(--text); }
+.tabs .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.tabs .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+.tabs .count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent-soft); color: var(--text); font-size: 11px; display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
+.panel:focus { outline: none; }
+.note { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-alt); color: var(--text); font-size: 12px; display: flex; gap: 8px; align-items: flex-start; }
+.note svg { color: var(--accent); flex: none; margin-top: 1px; }
+.grow { flex: 1; }
+.field.narrow, .setting .field.narrow { min-width: 0; width: auto; }
+.setting .field.time { min-width: 0; width: 110px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
+.chip { height: 28px; padding: 0 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.chip:hover { background: var(--accent-soft); }
+.chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dl-scroller { height: calc(100vh - 330px); min-height: 220px; }
+.toolbar-row .search { min-width: 0; width: 190px; flex: none; }
+.add-form .field.narrow { flex: none; }
+.toolbar-row .btn { height: 30px; }
+.add-form .field[type="url"] { flex: 1; min-width: 240px; }
+
+/* downloads page: details dialog */
+dialog.details { width: min(640px, calc(100vw - 48px)); max-height: calc(100vh - 64px); padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25); }
+dialog.details::backdrop { background: rgba(0, 0, 0, 0.35); }
+.details-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.details-head h2 { flex: 1; margin: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.details-body { padding: 12px 16px 16px; overflow-y: auto; max-height: calc(100vh - 140px); display: flex; flex-direction: column; gap: 12px; }
+.details-body h3 { margin: 0 0 6px; font-size: 13px; }
+.facts { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 12px; }
+.facts dt { color: var(--text-muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.part-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.part-list li { display: grid; grid-template-columns: 160px 1fr; align-items: center; gap: 10px; }
+.part-list progress, .details progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: 3px; background: var(--border); overflow: hidden; }
+.details progress::-webkit-progress-bar { background: var(--border); }
+.details progress::-webkit-progress-value { background: var(--accent); }
+.sha-form { display: flex; gap: 8px; margin-top: 6px; }
+.sha-form .field { flex: 1; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+.hash { display: block; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; color: var(--text); }
+.sha .status svg { color: var(--accent); vertical-align: -3px; margin-right: 4px; }

@@ -78,7 +78,7 @@ export function waitFor<T>(cond: () => T | Promise<T>, timeoutMs = 20_000, stepM
         return;
       }
       if (v) return resolve(v);
-      if (Date.now() - t0 > timeoutMs) return reject(new Error('waitFor timed out'));
+      if (Date.now() - t0 > timeoutMs) return reject(new Error(`waitFor timed out: ${String(cond).slice(0, 160)}`));
       setTimeout(tick, stepMs);
     };
     void tick();

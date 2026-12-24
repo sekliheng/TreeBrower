@@ -52,6 +52,7 @@ function openFromPage(c: Caller, url: string, newTab: boolean): void {
 
 function broadcastSettings(): void {
   sendToRole('settings', 'settings:changed', null);
+  sendToRole('downloads', 'settings:changed', null);
   sendToRole('newtab', 'bookmarks:changed', null);
 }
 
@@ -260,6 +261,25 @@ export function registerIpcHandlers(): void {
   onInvoke('downloads:add', ['downloads'], v.obj({ url: webUrl }), (a, c) => ctx.downloads.addLink(a.url, winOf(c)?.isPrivate ?? false));
   onInvoke('downloads:verify', ['downloads'], v.obj({ id: v.int(-1e9, 1e9), expected: sha256Hex }), (a, c) => {
     ctx.downloads.verify(a.id, a.expected, winOf(c)?.isPrivate ?? false);
+    return true;
+  });
+  onInvoke('downloads:info', ['downloads'], none, (_i, c) => ({
+    tab: ctx.settings.get('lastDownloadsTab'),
+    speedLimit: ctx.settings.get('downloadSpeedLimit'),
+    private: winOf(c)?.isPrivate ?? false,
+    schedule: {
+      enabled: ctx.settings.get('downloadScheduleEnabled'),
+      start: ctx.settings.get('downloadScheduleStart'),
+      stop: ctx.settings.get('downloadScheduleStop'),
+    },
+  }));
+  onInvoke('downloads:set-tab', ['downloads'], v.obj({ tab: v.oneOf(['manager', 'torrents'] as const) }), ({ tab }) => {
+    ctx.settings.set('lastDownloadsTab', tab);
+    return true;
+  });
+  onInvoke('downloads:global-limit', ['downloads'], v.obj({ kbps: v.int(0, 10_000_000) }), ({ kbps }) => {
+    ctx.settings.set('downloadSpeedLimit', kbps);
+    broadcastSettings();
     return true;
   });
   onInvoke('downloads:clear', ['downloads'], none, (_i, c) => {

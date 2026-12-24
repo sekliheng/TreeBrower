@@ -1,7 +1,7 @@
 // Browser UI: tab strip, toolbar, address bar, bookmarks bar and find bar.
 // Renders the state main sends; every action is a message back to main.
 import { icon } from '../shared/icons.ts';
-import { formatMemoryKB } from '../../shared/format.ts';
+import { formatMemoryKB, formatSpeed } from '../../shared/format.ts';
 import { tabTooltip, type TabMemory } from '../../shared/tab-memory.ts';
 import type { ShieldInfo, SuggestionsPayload, TabInfo, UiState } from '../../shared/types.ts';
 
@@ -330,7 +330,15 @@ function renderToolbar(s: UiState): void {
   const len = 2 * Math.PI * 12;
   circle.style.strokeDasharray = String(len);
   circle.style.strokeDashoffset = String(d.progress < 0 ? len * 0.75 : len * (1 - d.progress));
-  dlBtn.title = d.active > 0 ? `Downloads: ${d.active} in progress` : 'Downloads';
+  let dlLabel = 'Downloads';
+  if (d.active > 0) {
+    const parts = [`${d.active} in progress`];
+    if (d.progress >= 0) parts.push(`${Math.floor(d.progress * 100)}%`);
+    if (d.speed > 0) parts.push(formatSpeed(d.speed));
+    dlLabel = `Downloads: ${parts.join(', ')}`;
+  }
+  dlBtn.title = dlLabel;
+  dlBtn.setAttribute('aria-label', dlLabel);
 
   // A newer TreeBrower: a dot with a text label on the menu button, never a popup.
   const update = s.updateVersion;

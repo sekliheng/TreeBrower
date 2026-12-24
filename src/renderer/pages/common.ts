@@ -97,11 +97,29 @@ export class VirtualList<T> {
   }
 
   setItems(items: T[]): void {
+    // Rows are rebuilt, so keep the keyboard focus on the same control: elements marked
+    // with data-fk get the focus back if the new rows have one with the same key.
+    const active = document.activeElement as HTMLElement | null;
+    const key = active && this.layer.contains(active) ? active.closest<HTMLElement>('[data-fk]')?.dataset.fk : undefined;
     this.items = items;
     for (const e of this.rendered.values()) e.remove();
     this.rendered.clear();
     this.spacer.style.height = `${items.length * this.rowHeight}px`;
-    this.schedule();
+    // Drawn at once (only the rows in view), so a list is right even before the next frame.
+    this.draw();
+    if (key) {
+      const again = this.layer.querySelector<HTMLElement>(`[data-fk="${CSS.escape(key)}"]`);
+      if (again) again.focus({ preventScroll: true });
+      else this.scroller.focus({ preventScroll: true });
+    }
+  }
+
+  /** Focus the control with this data-fk key, if its row is drawn. */
+  focusKey(key: string): boolean {
+    this.draw();
+    const e = this.layer.querySelector<HTMLElement>(`[data-fk="${CSS.escape(key)}"]`);
+    e?.focus({ preventScroll: true });
+    return !!e;
   }
 
   get length(): number {
