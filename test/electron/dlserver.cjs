@@ -45,6 +45,8 @@ const state = {
   expireAfter: 2,
   goDead: false,
   tokens: new Map(),
+  /** Responses being sent for signed addresses, so killLinks can cut them. */
+  live: new Set(),
   rate: RATE,
   /** The first range request waits this long before its response (a slow server). */
   firstRangeDelayMs: 0,
@@ -56,6 +58,7 @@ const state = {
     this.changeAfter = 3;
     this.expireAfter = 2;
     this.tokens = new Map();
+    this.live = new Set();
     this.rate = RATE;
     this.firstRangeDelayMs = 0;
   },
@@ -63,6 +66,9 @@ const state = {
   killLinks() {
     this.goDead = true;
     for (const t of this.tokens.values()) t.dead = true;
+    // Parts already being sent stop too, so the download has to ask again.
+    for (const r of this.live) r.destroy();
+    this.live.clear();
   },
 };
 
@@ -156,6 +162,8 @@ function handle(req, res, port) {
       t.uses++;
       if (t.dead || t.uses > state.expireAfter) { res.statusCode = 403; res.end('expired'); return; }
     }
+    state.live.add(res);
+    res.on('close', () => state.live.delete(res));
     return sendFile(req, res, 1);
   }
   if (u.pathname === '/mp/file.bin') {

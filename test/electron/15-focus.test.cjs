@@ -222,7 +222,10 @@ focusTest('letters typed right after a tab switch are kept when the switch messa
     // Letters typed before the switch do not carry over.
     await ui(w, "(() => { const a = document.getElementById('address'); a.value = ''; return 1; })()");
     assert.equal(await typeKeys('xyz', sleep, 4), 0);
-    await sleep(100);
+    // The UI has the letters before the switch is stamped (a busy UI can read an IPC message
+    // before input events sent earlier, and then the letters really did come after it).
+    await tb.waitFor(async () => (await addressValue(w)) === 'xyz', 3000);
+    await sleep(50);
     w.ui.webContents.send('ui:focus-omnibox', { tabId: w.active.id, byUser: false, at: now() });
     await sleep(150);
     assert.equal(await addressValue(w), '', 'typed before the switch: not carried');
