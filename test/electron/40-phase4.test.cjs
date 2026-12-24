@@ -111,3 +111,30 @@ test('certificate errors show an error page and are never bypassed', async ({ tb
   w.closeTab(t);
   srv.close();
 });
+
+test('fullscreen: a page that leaves fullscreen by itself really leaves it, and the window too', async ({ tb, base, win, sleep, assert }) => {
+  const w = win();
+  // Fullscreen needs a window that draws.
+  if (!w.win.isVisible()) w.win.showInactive();
+  const t = w.openInNewTab(`${base}/page?fullscreen`, true);
+  await tb.waitFor(() => t.wc && !t.loading, 10000);
+  const js = (code) => t.wc.executeJavaScript(code, true);
+  const round = async (what, settle) => {
+    await js("(() => { window.__fs = false; document.documentElement.requestFullscreen().then(() => { window.__fs = true; }, () => {}); return true; })()");
+    await tb.waitFor(() => js('window.__fs === true'), 8000);
+    // On macOS the window animates into fullscreen: leave during that, or after it.
+    if (settle) {
+      await tb.waitFor(() => w.win.isFullScreen(), 8000);
+      await sleep(1500);
+    }
+    // The page's own exit button: its promise settles and the page leaves fullscreen.
+    await js("(() => { window.__ex = 'pending'; document.exitFullscreen().then(() => { window.__ex = 'ok'; }, (e) => { window.__ex = String(e); }); return true; })()");
+    await tb.waitFor(() => js("window.__ex === 'ok' && !document.fullscreenElement"), 8000).catch(() => assert.fail(`${what}: the page is still fullscreen`));
+    await tb.waitFor(() => !w.win.isFullScreen(), 8000).catch(() => assert.fail(`${what}: the window is still fullscreen`));
+    await sleep(1000);
+    assert.equal(w.win.isFullScreen(), false, `${what}: the window stays out of fullscreen`);
+  };
+  await round('left at once', false);
+  await round('left after the window was in', true);
+  w.closeTab(t);
+});

@@ -70,6 +70,16 @@ export class BrowserWindowCtl {
   private attached = new Set<View>();
   private htmlFullscreenTab: Tab | null = null;
   private enteredFullscreenForHtml = false;
+  /** The tab that just left page fullscreen, until the window's own fullscreen has ended. */
+  private leftHtmlFullscreen: Tab | null = null;
+  /** The page left fullscreen while the window was still on its way in: leave once it is in. */
+  private leaveWhenEntered = false;
+  /**
+   * Whether the window has finished getting into fullscreen, from its own events. On macOS
+   * `isFullScreen()` can say either while the window is animating, and a request to leave
+   * during the animation is lost.
+   */
+  private windowFullscreen = false;
   private findOpen = false;
   private findText = '';
   private findResult = { active: 0, matches: 0 };
@@ -166,10 +176,18 @@ export class BrowserWindowCtl {
     w.on('resized', saveBounds);
     w.on('maximize', () => { this.layout(); saveBounds(); });
     w.on('unmaximize', () => { this.layout(); saveBounds(); });
-    w.on('enter-full-screen', () => { this.layout(); this.scheduleState(); });
+    w.on('enter-full-screen', () => {
+      this.windowFullscreen = true;
+      if (this.leaveWhenEntered && !this.htmlFullscreenTab) w.setFullScreen(false);
+      this.leaveWhenEntered = false;
+      this.layout();
+      this.scheduleState();
+    });
     w.on('leave-full-screen', () => {
+      this.windowFullscreen = false;
       if (this.htmlFullscreenTab) this.exitHtmlFullscreen();
       this.layout();
+      this.finishHtmlFullscreenExit();
       this.scheduleState();
     });
     w.on('app-command', (_e, cmd) => {
@@ -455,6 +473,7 @@ export class BrowserWindowCtl {
       if (this.closedTabs.length > MAX_CLOSED_TABS) this.closedTabs.shift();
     }
     if (this.htmlFullscreenTab === tab) this.exitHtmlFullscreen();
+    if (this.leftHtmlFullscreen === tab) this.leftHtmlFullscreen = null;
     ctx.permissions.cancelForTab(tab);
     this.tabs.splice(idx, 1);
     const wasActive = this.active === tab;
@@ -950,16 +969,42 @@ export class BrowserWindowCtl {
     if (on) {
       if (tab !== this.active) return;
       this.htmlFullscreenTab = tab;
-      if (!this.win.isFullScreen()) {
+      this.leaveWhenEntered = false;
+      if (!this.windowFullscreen) {
         this.enteredFullscreenForHtml = true;
         this.win.setFullScreen(true);
       }
     } else if (this.htmlFullscreenTab === tab) {
       this.htmlFullscreenTab = null;
-      if (this.enteredFullscreenForHtml && this.win.isFullScreen()) this.win.setFullScreen(false);
+      this.leftHtmlFullscreen = tab;
+      if (this.enteredFullscreenForHtml) {
+        // On macOS the window takes a moment to get into fullscreen, and a request to leave
+        // during that moment is lost: it leaves once it has arrived instead.
+        if (this.windowFullscreen) this.win.setFullScreen(false);
+        else this.leaveWhenEntered = true;
+      }
       this.enteredFullscreenForHtml = false;
     }
     this.layout();
+  }
+
+  /**
+   * Lets the page that left fullscreen know that it has. While macOS animates the window out
+   * of fullscreen, Electron tells the page it is still fullscreen, and for a WebContentsView
+   * (unlike a BrowserWindow's own page) it does not tell it again when the animation ends:
+   * the page kept its fullscreen layout and its exitFullscreen() never finished. Any change
+   * of the view's size makes Chromium send the page its current state; both changes happen
+   * in one task, so nothing is drawn in between.
+   */
+  private finishHtmlFullscreenExit(): void {
+    const t = this.leftHtmlFullscreen;
+    this.leftHtmlFullscreen = null;
+    const view = t?.view;
+    if (!view || view.webContents.isDestroyed()) return;
+    const b = view.getBounds();
+    if (b.width < 2) return;
+    view.setBounds({ ...b, width: b.width - 1 });
+    view.setBounds(b);
   }
 
   exitHtmlFullscreen(): boolean {
