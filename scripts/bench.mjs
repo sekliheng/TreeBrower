@@ -263,3 +263,9 @@ if (results.torrent) {
   console.log(`Torrents, 3 at once (${t.totalMB} MB, local seeder): ${t.error ? `ERROR ${t.error}` : `${t.downloadMs} ms, helper peak ${t.helperPeakRssMB} MB, main during ${t.mainPeakPrivateDuringMB} MB (before ${t.mainBefore?.privateMB} MB), files verified: ${t.filesVerified}, helper stopped when idle: ${t.helperStoppedWhenIdle}`}`);
 }
 console.log(`\nRaw results: ${outFile}`);
+// The torrent run is also the packaged app's check that it starts its helper and that the
+// files arrive intact: a failure there fails the benchmark (and the CI step that runs it).
+if (results.torrent && (results.torrent.error || !results.torrent.filesVerified || !results.torrent.helperStoppedWhenIdle)) {
+  console.error('Torrent check failed: the packaged app did not download the torrents intact, or left its helper running.');
+  process.exitCode = 1;
+}
