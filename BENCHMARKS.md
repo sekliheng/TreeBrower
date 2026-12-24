@@ -108,6 +108,41 @@ The update code is loaded only when a check runs, so startup and idle memory sho
 
 The differences are smaller than the run-to-run spread. In the packaged 1.2.0 app, the update code (`app-update.js`) was not loaded before the first check, and was loaded after it. A check against the real GitHub API took 522 ms.
 
+## Developer tools, downloads, Google, memory on tabs (1.3.0)
+
+### Startup and idle memory
+
+Packaged arm64 builds: the released 1.2.0 disk image and 1.3.0, 5 alternating launches each (a warm-up launch, then a measured one with a blank tab). Each cell is the median; the runs are in parentheses.
+
+| Measurement | 1.2.0 | 1.3.0 |
+|---|---|---|
+| Launch to usable window | 493 ms (779, 497, 453, 464, 493) | 449 ms (437, 449, 524, 559, 433) |
+| Main process: start to usable window | 342 ms | 295 ms |
+| Main process: private memory | 63.2 MB (63.2, 61.9, 62.8, 66.1, 65.7) | 65.1 MB (62.2, 61.5, 66.3, 66.1, 65.1) |
+| Main process: JavaScript heap | 7.5 MB | 7.5 MB |
+| Total memory, all processes (working sets) | 462.2 MB (434.5–489.4) | 479.2 MB (431.0–489.4) |
+| Idle CPU, all processes | 0.19 % (0.18–0.42) | 0.28 % (0.11–0.29) |
+| Processes | 5 | 5 |
+
+The two versions' runs overlap in every row, so there is no measurable change. The memory-on-tabs timer runs during these launches (the window is visible). One measurement takes 1.9 ms of main-process CPU (median of 40, with 11 tabs and 16 processes), which is about 0.04 % of one core at one measurement every 5 seconds.
+
+### Download speed
+
+Measured in a development build with the same download code, by downloading the same files in TreeBrower and in Google Chrome 159 (headless, driven through its DevTools protocol), on the same network. Each file was downloaded with a cache-busting query, and the time runs from the start of the download to its end.
+
+| File | TreeBrower 1.2.0 | TreeBrower, ad blocker off | Chrome 159 |
+|---|---|---|---|
+| Local server, 1 GiB (loopback) | 1485, 1551, 1231 MB/s | 1488, 1553, 1547 MB/s | 1545, 1098, 652 MB/s |
+| GitHub release asset, 121 MB (HTTP/2) | 26.0, 25.9, 26.3 MB/s | 22.6, 20.7, 26.2 MB/s | (cached; see below) |
+| thinkbroadband.com, 100 MB (HTTP/1.1) | 14.2, 14.2, 15.4 MB/s | – | 10.0, 14.4, 15.0 MB/s |
+
+- Every local download's SHA-256 matched the served file.
+- The ad blocker makes no measurable difference: it looks at a download's request once, not at its data.
+- Chrome's second and third GitHub downloads came from its HTTP cache, so they are not counted; its first was 4.6 MB/s. Later runs used a cache-busting query on every download.
+- The download code itself did not change speed: Chromium writes the file straight to disk, and TreeBrower only lists it. 1.3.0 adds speed, time left, retry and resume after a restart, and writes progress to the database at most every 2 seconds instead of on every update.
+
+**ParallelDownloading (tested, not enabled).** With Chromium's `ParallelDownloading` feature on, a download from an HTTP/1.1 server that supports ranges is split into a few requests. On thinkbroadband.com (3 alternating rounds) it was faster in both browsers: TreeBrower 14.2 → 19.9 MB/s (median), Chrome 14.4 → 21.1 MB/s. On GitHub (HTTP/2) it makes no difference: Chromium does not split HTTP/2 downloads, and the runs varied from 13 to 31 MB/s either way. It stays off because the partial file of a split download has gaps, and Electron's `createInterruptedDownload` (which resumes downloads after a restart) takes a single offset. With the feature on, the resume-after-restart test produced a file with the wrong SHA-256. Correct files matter more than a faster download on some servers.
+
 ## Targets that were not met
 
 ### Blank tab: 424 MB measured, target under 300 MB

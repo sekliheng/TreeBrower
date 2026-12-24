@@ -8,7 +8,9 @@ A small, fast desktop web browser for macOS and Windows. It runs on the Chromium
 - Tabs that go to sleep in the background and wake with their scroll position and back history
 - A built-in ad and tracker blocker that works offline from the first launch
 - "Check for updates" against this repository's GitHub releases, with SHA-256 verification
-- No accounts, sync, extensions, telemetry, AI features or developer tools
+- Inspect and View Page Source for websites, created only when you open them
+- Memory use shown on each tab
+- No accounts, sync, extensions, telemetry or AI features
 
 ## Download
 
@@ -36,15 +38,21 @@ See [Code signing](#code-signing) to remove these warnings.
 | Address bar | Tells URLs from searches, suggests from history and bookmarks, shows whether the connection is secure |
 | History | List by date, search, delete one entry, clear by time range |
 | Bookmarks | Add, edit, remove, optional bookmarks bar |
-| Downloads | Progress, pause, resume, cancel, open file, show in folder |
+| Downloads | Progress, speed and time left, pause, resume, cancel, retry (resumes where the website allows it, also after TreeBrower restarts), open file, show in folder |
 | Find and zoom | Find in page; zoom is remembered per site |
 | Private windows | In-memory session; nothing is written to disk except files you download |
 | Session restore | Tabs come back after quit or crash; only the active tab loads at startup |
-| Settings | Search engine, homepage, light/dark/system theme, download folder, tab sleep time, clear browsing data |
+| Settings | Search engine (Google by default), homepage, light/dark/system theme, download folder, tab sleep time, memory on tabs, clear browsing data |
 | Site permissions | Camera, microphone, location and notifications are asked for per site, and the answer is remembered |
 | Ad and tracker blocker | Blocks ad scripts, frames, images, tracking requests and ad popups; hides empty ad spaces; shield button with a per-page count and a per-site switch; "Ads only" or "Ads and trackers" mode; allowed-sites list; daily filter updates |
 | Updates | Settings → About TreeBrower and the menu check GitHub Releases; a quiet daily check (can be turned off); verified download; a red dot with a label on the menu button when an update exists |
-| Basics | Fullscreen video, printing, right-click menu (back, reload, copy, paste, open link in new tab, save image) |
+| Memory on tabs | Each tab shows the memory its processes use (for example `145 MB`); the tooltip always has it, and says when tabs share a process. Settings shows TreeBrower's total |
+| Developer tools | **Inspect** (Chromium DevTools at the clicked element) and **View Page Source** (a new tab next to the page), for websites only |
+| Basics | Fullscreen video, printing, right-click menu (back, reload, copy, paste, open link in new tab, save image, view page source, inspect) |
+
+Memory on tabs, in the packaged 1.3.0 app (dark theme):
+
+![Tabs showing their memory use](docs/tab-memory.png)
 
 ### Keyboard shortcuts
 
@@ -65,6 +73,8 @@ Cmd on macOS, Ctrl on Windows.
 | Bookmarks manager / bookmarks bar | Shift+O / Shift+B |
 | New window / private window | N / Shift+N |
 | Back / forward | Cmd+[ and Cmd+] (macOS), Alt+← and Alt+→ (Windows) |
+| Inspect (DevTools) | Cmd+Option+I (macOS); F12 or Ctrl+Shift+I (Windows); F12 also works on macOS |
+| View Page Source | Cmd+Option+U (macOS), Ctrl+U (Windows) |
 
 ## Security model
 
@@ -74,7 +84,8 @@ Cmd on macOS, Ctrl on Windows.
 - **Permissions are denied by default.** Camera, microphone, location and notifications prompt the user. USB, HID and serial devices are always denied.
 - **Certificate errors** stop the page from loading and show an error page with a warning icon and text. There is no way to bypass them.
 - **Other apps:** links such as `mailto:` ask before opening another app. Dangerous schemes (`ms-msdt:`, `search-ms:`, `file:` and others) are never handed to the operating system.
-- **Developer tools:** `view-source:`, `chrome:`, `devtools:` and `javascript:` addresses are blocked. DevTools are disabled (`devTools: false`), and their shortcuts do nothing.
+- **Developer tools:** DevTools exist for website tabs only (`devTools` is on for web views and off for the browser UI and TreeBrower's own pages in release builds). They open in their own window when you choose Inspect, and closing them destroys them. A tab with DevTools open never sleeps.
+- **View Page Source:** a `view-source:` address opens only when you ask for it (the menus, the shortcut, or typing it), and only for `http` and `https` pages. Pages cannot navigate to it, open it in a popup or redirect to it. `chrome:`, `devtools:` and `javascript:` addresses stay blocked.
 - **Hardened release build:** the release Electron binary has its fuses set: RunAsNode, `NODE_OPTIONS` and `--inspect` are disabled; the app loads only from its own `app.asar`; and that archive's integrity is checked.
 - **Privacy:** no client certificates are sent automatically, no crash reports or metrics are uploaded, and Chromium component updates are off.
 - **Updates:** checks and downloads use their own in-memory session with no cookies or website data, send no user data and contain no GitHub token. Only the Settings page can use the update IPC, and none of its messages carries a URL or a file path. See [Updates](#updates).
@@ -164,11 +175,13 @@ TreeBrower checks this repository's [GitHub releases](https://github.com/seklihe
 ## Memory and speed
 
 - **Sleeping tabs.** After 10 minutes in the background (configurable), a tab saves its URL, title, favicon, scroll position and navigation history (including Chromium's page state), then its `webContents` is closed so the renderer's memory is freed. Clicking the tab restores it.
-- **What never sleeps:** the active tab, pinned tabs, tabs playing audio or using the camera or microphone, tabs with a download running, and tabs holding unsent form input.
+- **What never sleeps:** the active tab, pinned tabs, tabs playing audio or using the camera or microphone, tabs with a download running, tabs with DevTools open, and tabs holding unsent form input.
 - **Low memory:** when free memory falls below 10% of the total (or below 400 MB, whichever is larger), the least recently used eligible tabs sleep first.
 - **Lazy session restore:** only the active tab is created at startup; the others are created when you click them.
 - **Pages on demand:** the history, bookmarks, downloads and settings pages exist only while their tab is open. Long lists are virtualized.
 - **Database:** SQLite through Node's built-in `node:sqlite`. History writes are batched into one transaction about every 1.5 seconds, and tables are indexed.
+- **Memory on tabs.** One timer for all windows reads `app.getAppMetrics()` every 5 seconds, only while the setting is on and a window is visible (not minimized or hidden). A tab's number is the sum of the distinct processes its main frame and subframes run in (`osProcessId`), since embedded sites can run in their own processes. When tabs share a process, each shows the whole process and the tooltip says "shared with N other tabs"; the total in Settings counts every process once and is never a sum of tab numbers. Only labels that would read differently are sent to the UI. Sleeping tabs show no number. The numbers are `privateBytes` on Windows and `workingSetSize` on macOS, so they can differ a little from Task Manager and Activity Monitor, which count shared memory in their own ways.
+- **Downloads** use Chromium's download system, which writes each file straight to disk; no file data passes through TreeBrower's own code or IPC. Progress reaches the UI at most 4 times a second and the database at most every 2 seconds per download.
 - **Lean UI:** address-bar suggestions are debounced. The browser UI uses system fonts and plain HTML, CSS and TypeScript, with no UI framework. Only the English locales ship.
 
 Real measurements are in [BENCHMARKS.md](BENCHMARKS.md).
@@ -237,7 +250,7 @@ npm run dev        # development build (source maps) and start
 npm start          # release (minified) build and start
 ```
 
-DevTools are compiled out of release builds. For debugging the browser UI in a development build only, run `npm run build:dev` and then start Electron with `TB_DEVTOOLS=1 npx electron .`.
+Websites get DevTools through **Inspect**. The browser UI and TreeBrower's own pages have them off in release builds; for debugging those in a development build only, run `npm run build:dev` and then start Electron with `TB_DEVTOOLS=1 npx electron .`.
 
 ### Tests
 
@@ -358,6 +371,13 @@ Also keep electron-builder current (`npm install --save-dev --save-exact electro
   - **Windows installer runs with its own window:** **Restart and install** starts the normal installer (not a silent install), and SmartScreen can show its usual prompt for unsigned installers.
   - **Rate limit:** the GitHub API allows 60 anonymous requests an hour per IP address. People sharing one address (an office, a VPN) can reach it; the error says when to try again.
   - **Mark of the Web:** Windows only stores it on NTFS drives. If it can't be written, the update stops with a clear error instead of opening an unmarked installer.
+- **Memory on tabs:** tabs of the same site that share a process each show that process's whole value (the tooltip says so), because one process's memory cannot be split between tabs. The figures are `privateBytes` (Windows) and `workingSetSize` (macOS) and differ a little from Task Manager and Activity Monitor.
+- **Downloads:**
+  - Electron does not report why Chromium stopped a download, so TreeBrower checks the folder and the free disk space when it happens; any other reason is shown as a network or server problem.
+  - Resuming after a restart needs the server to support range requests with an ETag or Last-Modified date. Otherwise the download starts over, and the list says so.
+  - A partial file is kept across a restart with a hard link. On drives without hard links (some network drives), the download starts over.
+  - Chromium's ParallelDownloading is off; see BENCHMARKS.md for why.
+- **View Page Source:** in a restored or woken tab, only the current page stays a source view; earlier back/forward entries return to the page itself.
 - **Shared memory counting:** memory totals from `app.getAppMetrics()` add up each process's working set. On macOS that counts shared system frameworks once per process. See BENCHMARKS.md.
 
 ## License
