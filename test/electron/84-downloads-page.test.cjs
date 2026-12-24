@@ -88,11 +88,11 @@ test('downloads page: list, categories, search, sort, details and SHA-256 check'
   await js(p, "(() => { const i = document.querySelector('.sha-form .field'); i.value = 'abc'; document.querySelector('.sha-form').requestSubmit(); })()");
   assert.ok((await text(p, '.sha .status')).includes('64 characters'));
   await assert.rejects(js(p, `tb.invoke('downloads:verify', { id: ${id}, expected: 'abc' })`), /Invalid input/);
-  // Escape closes the dialog and focus returns to the Details button.
-  await js(p, "document.querySelector('dialog.details').close()");
+  // Closing the dialog returns the focus to the Details button.
+  await js(p, "document.querySelector('dialog.details .details-head button').click()");
   // A page the OS reports as hidden runs its events late, so allow a few seconds.
   await tb.waitFor(async () => (await js(p, 'document.activeElement.textContent')) === 'Details', 8000).catch(async (e) => {
-    throw new Error(`${e.message}; focus is on: ${await js(p, "document.activeElement.outerHTML.slice(0, 120) + ' / dialog open: ' + document.querySelector('dialog').open")}`);
+    throw new Error(`${e.message}; focus is on: ${await js(p, "document.activeElement.outerHTML.slice(0, 120) + ' / dialog open: ' + document.querySelector('dialog').open + ' / ' + document.visibilityState + ' / hasFocus ' + document.hasFocus()")}`);
   });
   // Rows are rebuilt on every update; the focus stays on the same button.
   tb.ctx.downloads.host.changed();

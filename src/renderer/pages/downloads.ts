@@ -393,17 +393,28 @@ const dTitle = el('h2', '', '');
 dTitle.id = 'details-title';
 const dBody = el('div', 'details-body');
 const dClose = iconButton('close', 'Close');
-dClose.addEventListener('click', () => dialog.close());
+dClose.addEventListener('click', () => closeDetails());
 const dHead = el('div', 'details-head');
 dHead.append(dTitle, dClose);
 dialog.append(dHead, dBody);
 root.append(dialog);
 let detailsId: number | null = null;
 let returnFocus = '';
-dialog.addEventListener('close', () => {
+/**
+ * Closes the details and puts the focus back on the button that opened them. Done here, not
+ * only in the dialog's close event: Chromium holds that event back while the page is hidden.
+ */
+function closeDetails(): void {
+  if (dialog.open) dialog.close();
+  if (detailsId === null) return;
   detailsId = null;
   if (!list.focusKey(returnFocus)) scroller.focus();
+}
+dialog.addEventListener('cancel', (e) => {
+  e.preventDefault();
+  closeDetails();
 });
+dialog.addEventListener('close', () => closeDetails());
 
 // Controls that keep their state (and focus) across refreshes.
 const dLimit = el('select', 'field narrow');
@@ -463,7 +474,7 @@ async function refreshDetails(): Promise<void> {
   const row = rows.find((r) => r.id === id);
   const d = await tb.invoke<DownloadDetails | null>('downloads:details', { id });
   if (!row || !d || detailsId !== id) {
-    if (dialog.open && !row) dialog.close();
+    if (dialog.open && !row) closeDetails();
     return;
   }
   dTitle.textContent = row.filename;
