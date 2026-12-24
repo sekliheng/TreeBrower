@@ -24,7 +24,7 @@
 // Private-window downloads are listed in memory only; the files themselves are kept.
 import { app, dialog, shell, utilityProcess, type DownloadItem, type Session, type WebContents } from 'electron';
 import { existsSync, linkSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
-import { mkdir, open, rm } from 'node:fs/promises';
+import { mkdir, open, rm, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { PARTIAL_SUFFIX, TEMP_SUFFIX, VIDEO_TEMP_SUFFIX, diagnose, safeFilename, uniquePath } from './download-files.ts';
 import { parseJobState, type StreamPlan, type VideoJobState } from './dl/video-plan.ts';
@@ -55,6 +55,37 @@ const TRIAL_WAIT_MS = 1500;
 const TRIAL_MS = 2000;
 /** How long the trial waits for its response before giving up (not part of the measurement). */
 const TRIAL_HEADER_MS = 10_000;
+
+/**
+ * Copies the first `bytes` of `from` (a file Chromium is writing; its download is paused) to
+ * a new file `to`, with a small fixed buffer. Returns how many bytes were copied: 0 when
+ * `from` cannot be read, and then the parts simply start from the beginning.
+ */
+async function copyStart(from: string, to: string, bytes: number): Promise<number> {
+  const out = await open(to, 'w');
+  let copied = 0;
+  try {
+    if (bytes <= 0) return 0;
+    const src = await open(from, 'r');
+    try {
+      const buf = Buffer.allocUnsafe(1024 * 1024);
+      while (copied < bytes) {
+        const { bytesRead } = await src.read(buf, 0, Math.min(buf.length, bytes - copied), copied);
+        if (bytesRead <= 0) break;
+        await out.write(buf, 0, bytesRead, copied);
+        copied += bytesRead;
+      }
+    } finally {
+      await src.close();
+    }
+    return copied;
+  } catch {
+    await out.truncate(0).catch(() => {});
+    return 0;
+  } finally {
+    await out.close();
+  }
+}
 
 /** A short description of an error, with its system code when it has one. */
 function problemText(e: unknown): string {
@@ -172,6 +203,12 @@ export class DownloadManager {
   private readonly marks = new Map<string, Promise<void>>();
   /** Turns the multi-part downloader off (benchmarks compare both). */
   multipartEnabled = true;
+  /**
+   * Whether the parts keep Chromium's bytes through a hard link to its file. Not on Windows:
+   * there Chromium keeps its file open and lets nobody else write to it, also through a
+   * link, so its bytes are copied. (A field so the tests can use the copy everywhere.)
+   */
+  useHardLinks = process.platform !== 'win32';
 
   constructor(store: DownloadStore, host: DownloadHost) {
     this.store = store;
@@ -537,8 +574,8 @@ export class DownloadManager {
 
   /**
    * Moves a Chromium download to the parts: keeps the bytes Chromium wrote (a hard link to
-   * its file, which Chromium deletes on cancel), adds the trial's bytes, and starts the
-   * parts for the rest. Chromium's download is cancelled only after all of that worked.
+   * its file, which Chromium deletes on cancel, or a copy), adds the trial's bytes, and
+   * starts the parts for the rest. Chromium's download is cancelled only after all of that worked.
    */
   private async handOff(
     entry: Entry,
@@ -555,18 +592,29 @@ export class DownloadManager {
     };
     if (item.getState() !== 'progressing') return;
     let kept = 0;
+    let fh: FileHandle | null = null;
     rmSync(temp, { force: true });
     try {
       kept = Math.min(item.getReceivedBytes(), statSync(path).size, t.trialStart);
-      linkSync(path, temp);
     } catch {
-      // No hard links on this drive (FAT, some network drives): the parts start from 0.
       kept = 0;
-      rmSync(temp, { force: true });
-      await (await open(temp, 'w')).close();
     }
+    // A hard link keeps Chromium's bytes without copying them (see useHardLinks).
+    if (kept > 0 && this.useHardLinks) {
+      try {
+        linkSync(path, temp);
+        fh = await open(temp, 'r+');
+      } catch {
+        // No hard links on this drive (FAT, some network drives).
+        await fh?.close().catch(() => {});
+        fh = null;
+        rmSync(temp, { force: true });
+      }
+    }
+    // Otherwise copy what Chromium wrote (its download is paused).
+    if (!fh) kept = await copyStart(path, temp, kept);
     try {
-      const fh = await open(temp, 'r+');
+      fh ??= await open(temp, 'r+');
       try {
         await fh.truncate(total);
         // The trial's bytes go to their place in the file.

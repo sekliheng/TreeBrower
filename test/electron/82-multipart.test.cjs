@@ -83,6 +83,29 @@ test('multi-part: a range server is downloaded in parts, the file is correct and
   w.closeTab(t);
 });
 
+test('multi-part: without hard links (as on Windows) the bytes Chromium wrote are copied', async ({ tb, dl, win, assert }) => {
+  const w = win();
+  freshDir(tb);
+  dl.state.reset();
+  tb.ctx.downloads.useHardLinks = false;
+  try {
+    const t = await page(tb, w, dl, 'copy');
+    const id = await start(tb, t, `${dl.base}/mp/file.bin?copy=1`);
+    assert.equal(await decided(tb, id), 'parts');
+    // What Chromium had written is a finished first part: it is not asked for again.
+    const first = tb.ctx.downloads.details(id, false).parts[0];
+    assert.equal(first.start, 0);
+    assert.ok(first.pos > first.start, `Chromium's bytes were kept: ${first.pos}`);
+    const row = await finished(tb, id);
+    assert.equal(row.state, 'completed');
+    assert.equal(sha(row.path), dl.data(1, dl.SIZE).sha256, 'the copied start and the parts are the file');
+    assert.ok(fileRequests(dl).filter((r) => r.range).every((r) => !r.range.startsWith('bytes=0-')), 'the start was not downloaded again');
+    w.closeTab(t);
+  } finally {
+    tb.ctx.downloads.useHardLinks = process.platform !== 'win32';
+  }
+});
+
 test('multi-part: a server slow to answer the trial is still measured fairly', async ({ tb, dl, win, assert }) => {
   const w = win();
   freshDir(tb);
