@@ -2,7 +2,7 @@
 // so the same code runs under plain Node in unit tests.
 import { DatabaseSync, type StatementSync, type SQLInputValue } from 'node:sqlite';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const MIGRATIONS: Record<number, string> = {
   1: `
@@ -64,6 +64,16 @@ const MIGRATIONS: Record<number, string> = {
       start_time INTEGER NOT NULL
     );
     CREATE INDEX downloads_start ON downloads(start_time DESC);
+  `,
+  // 1.3.0: what Chromium needs to resume a download after TreeBrower restarts, and why a
+  // download stopped.
+  2: `
+    ALTER TABLE downloads ADD COLUMN etag TEXT NOT NULL DEFAULT '';
+    ALTER TABLE downloads ADD COLUMN last_modified TEXT NOT NULL DEFAULT '';
+    ALTER TABLE downloads ADD COLUMN mime TEXT NOT NULL DEFAULT '';
+    ALTER TABLE downloads ADD COLUMN url_chain TEXT NOT NULL DEFAULT '';
+    ALTER TABLE downloads ADD COLUMN problem TEXT NOT NULL DEFAULT '';
+    ALTER TABLE downloads ADD COLUMN notice TEXT NOT NULL DEFAULT '';
   `,
 };
 

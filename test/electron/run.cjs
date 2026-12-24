@@ -40,6 +40,53 @@ for (const f of fs.readdirSync(__dirname).filter((f) => f.endsWith('.test.cjs'))
   require(path.join(__dirname, f));
 }
 
+// Download test files: 4 MiB whose bytes depend on their position, so a resumed download
+// that joined the pieces wrongly fails its checksum.
+const DL_SIZE = 4 * 1024 * 1024;
+const dlData = Buffer.alloc(DL_SIZE);
+for (let i = 0; i < DL_SIZE; i++) dlData[i] = (i * 31 + (i >> 12)) & 255;
+global.__dl = {
+  size: DL_SIZE,
+  sha256: require('node:crypto').createHash('sha256').update(dlData).digest('hex'),
+  requests: [],
+  /** Bytes per tick (every 20 ms); tests slow it down to pause and quit mid-download. */
+  chunk: 64 * 1024,
+  dropOnce: true,
+};
+
+/** /dl/range.bin: ranges and an ETag. /dl/norange.bin: no ranges. /dl/drop.bin: the first response breaks off. */
+function serveDownload(req, res, u) {
+  const dl = global.__dl;
+  const ranges = u.pathname !== '/dl/norange.bin';
+  const m = ranges ? /bytes=(\d+)-/.exec(req.headers.range || '') : null;
+  const start = m ? Number(m[1]) : 0;
+  dl.requests.push({ path: u.pathname, range: req.headers.range || null, ifRange: req.headers['if-range'] || null });
+  res.setHeader('content-type', 'application/octet-stream');
+  res.setHeader('content-disposition', `attachment; filename="${u.searchParams.get('name') || u.pathname.split('/').pop()}"`);
+  if (ranges) {
+    res.setHeader('accept-ranges', 'bytes');
+    res.setHeader('etag', '"dl-v1"');
+    res.setHeader('last-modified', 'Wed, 01 Jan 2025 00:00:00 GMT');
+  }
+  if (m) {
+    res.statusCode = 206;
+    res.setHeader('content-range', `bytes ${start}-${DL_SIZE - 1}/${DL_SIZE}`);
+  }
+  res.setHeader('content-length', String(DL_SIZE - start));
+  const drop = u.pathname === '/dl/drop.bin' && dl.dropOnce && start === 0;
+  if (drop) dl.dropOnce = false;
+  let pos = start;
+  const iv = setInterval(() => {
+    if (res.destroyed) { clearInterval(iv); return; }
+    if (drop && pos - start >= DL_SIZE / 4) { clearInterval(iv); res.destroy(); return; }
+    if (pos >= DL_SIZE) { clearInterval(iv); res.end(); return; }
+    const n = Math.min(dl.chunk, DL_SIZE - pos);
+    res.write(dlData.subarray(pos, pos + n));
+    pos += n;
+  }, 20);
+  res.on('close', () => clearInterval(iv));
+}
+
 function startServer() {
   return new Promise((resolve) => {
     const srv = http.createServer((req, res) => {
@@ -55,6 +102,8 @@ function startServer() {
         res.setHeader('content-type', 'application/octet-stream');
         res.setHeader('content-disposition', 'attachment; filename="test file.bin"');
         res.end(Buffer.alloc(64 * 1024, 7));
+      } else if (u.pathname.startsWith('/dl/')) {
+        serveDownload(req, res, u);
       } else if (u.pathname === '/slow.bin') {
         res.setHeader('content-type', 'application/octet-stream');
         res.setHeader('content-length', String(40 * 16384));

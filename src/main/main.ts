@@ -1,5 +1,5 @@
 // TreeBrower main process entry.
-import { app, nativeTheme, session, type Session } from 'electron';
+import { app, dialog, nativeTheme, session, type Session } from 'electron';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ctx } from './context.ts';
@@ -24,6 +24,7 @@ import { installTestHooks } from './test-hooks.ts';
 import { AdBlocker } from './adblock/adblock.ts';
 import { FilterUpdater } from './adblock/updater.ts';
 import { addRequestHandlers } from './web-request.ts';
+import { runCommand } from './commands.ts';
 import { sendToRole } from './ipc.ts';
 import { UpdateController } from './update/controller.ts';
 
@@ -50,6 +51,9 @@ function start(): void {
   // Memory: no spare renderer kept warm in the background. Site isolation, the sandbox
   // and the multi-process model are all left on.
   app.commandLine.appendSwitch('disable-features', 'SpareRendererForSitePerProcess,MediaRouter,DialMediaRouteProvider');
+  // Downloads: Chromium's ParallelDownloading stays off. It was about 40% faster on an
+  // HTTP/1.1 server, but its partial files have gaps, and resuming them after a restart
+  // (createInterruptedDownload takes one offset) gave corrupt files. See BENCHMARKS.md.
   // No crash reports, metrics or component updates are sent anywhere.
   app.commandLine.appendSwitch('disable-breakpad');
   app.commandLine.appendSwitch('disable-component-update');
@@ -179,6 +183,7 @@ async function onReady(): Promise<void> {
     downloads: new DownloadManager(stores.downloads, {
       tabForWebContents,
       downloadDir: () => settings.get('downloadDir'),
+      fallbackDir: () => app.getPath('downloads'),
       changed: notifyDownloadsChanged,
     }),
     sessionStore: new SessionStore(userData),
@@ -199,6 +204,7 @@ async function onReady(): Promise<void> {
     },
   });
   ctx.adblock.registerIpc();
+  ctx.downloads.askQuit = askQuitDuringDownloads;
   ctx.filterUpdater = new FilterUpdater(ctx.adblock, adblockDir, () => sendToRole('settings', 'adblock:changed', null));
   ctx.updates = new UpdateController({
     current: app.getVersion(),
@@ -214,6 +220,11 @@ async function onReady(): Promise<void> {
       if (windows) ctx.sessionStore.write(windows);
     },
   });
+  // The user already agreed to stop running downloads before installing.
+  ctx.updates.actions.quit = () => {
+    quitApproved = true;
+    app.quit();
+  };
   const webSession = session.fromPartition(WEB_SESSION_PARTITION);
   ctx.webSession = webSession;
   configureWebSession(webSession, false);
@@ -266,8 +277,46 @@ app.on('window-all-closed', () => {
   if (!IS_MAC || process.env.TB_QUIT_ON_CLOSE === '1') app.quit();
 });
 
-app.on('before-quit', () => {
+/** Set once the user agreed to quit while downloads were running. */
+let quitApproved = false;
+let askingQuit = false;
+
+async function askQuitDuringDownloads(running: number): Promise<boolean> {
+  const parent = focusedWindow()?.win;
+  const opts: Electron.MessageBoxOptions = {
+    type: 'warning',
+    buttons: ['Quit', 'Keep Downloading'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    title: 'Downloads in progress',
+    message: running === 1 ? 'A download is still in progress.' : `${running} downloads are still in progress.`,
+    detail: 'If you quit now, TreeBrower pauses them. Choose Retry in Downloads next time to continue where the website allows it; otherwise they start over.',
+  };
+  const r = parent ? await dialog.showMessageBox(parent, opts) : await dialog.showMessageBox(opts);
+  return r.response === 0;
+}
+
+app.on('before-quit', (event) => {
   if (!ctx.sessionStore || ctx.quitting) return;
+  const running = ctx.downloads.activeCount;
+  if (running > 0 && !quitApproved) {
+    event.preventDefault();
+    if (askingQuit) return;
+    askingQuit = true;
+    void ctx.downloads.askQuit(running).then((quit) => {
+      askingQuit = false;
+      if (quit) {
+        quitApproved = true;
+        app.quit();
+      } else if (BrowserWindowCtl.all.size === 0) {
+        // Windows quits when its last window closes: bring the downloads back into view.
+        runCommand(openWindow(), 'downloads');
+      }
+    });
+    return;
+  }
+  ctx.downloads.prepareForQuit();
   const windows = collectSessionForQuit();
   if (windows) ctx.sessionStore.write(windows);
   ctx.quitting = true;

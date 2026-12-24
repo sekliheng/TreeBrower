@@ -1,7 +1,7 @@
 // History, bookmarks, favicons, site settings, app settings and downloads, on top of Database.
 import type { Database } from './database.ts';
 import type {
-  Bookmark, ClearRange, DownloadRow, DownloadState, HistoryRow, PermissionKind, SitePermission,
+  Bookmark, ClearRange, DownloadNotice, DownloadProblem, DownloadRow, HistoryRow, PermissionKind, SitePermission,
 } from '../../shared/types.ts';
 
 const MAX_TITLE = 1024;
@@ -324,46 +324,108 @@ export class SettingsStore {
   }
 }
 
+/** What Chromium needs to resume a download in a later run (`createInterruptedDownload`). */
+export interface DownloadResumeInfo {
+  etag: string;
+  lastModified: string;
+  mime: string;
+  urlChain: string[];
+}
+
+type StoredDownload = Omit<DownloadRow, 'canResume' | 'speed' | 'problem' | 'notice'> & { problem: string; notice: string };
+
+const PROBLEMS = new Set<string>(['no-space', 'no-folder', 'network']);
+const NOTICES = new Set<string>(['restarted', 'folder-fallback']);
+
 export class DownloadStore {
   private readonly db: Database;
   constructor(db: Database) {
     this.db = db;
   }
 
-  insert(row: Omit<DownloadRow, 'id' | 'canResume'>): number {
+  insert(row: Omit<DownloadRow, 'id' | 'canResume' | 'speed'>): number {
     return this.db.run(
-      'INSERT INTO downloads (url, filename, path, state, received, total, start_time) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      row.url, row.filename, row.path, row.state, row.received, row.total, row.startTime,
+      'INSERT INTO downloads (url, filename, path, state, received, total, start_time, problem, notice) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      row.url, row.filename, row.path, row.state, row.received, row.total, row.startTime, row.problem ?? '', row.notice ?? '',
     ).lastInsertRowid;
   }
 
-  /** Progress updates are frequent, so they are batched. */
-  update(id: number, state: DownloadState, received: number, total: number, path: string): void {
-    this.db.enqueue('UPDATE downloads SET state = ?, received = ?, total = ?, path = ? WHERE id = ?', state, received, total, path, id);
+  /** Progress is batched with other writes; the manager also limits how often it calls this. */
+  update(row: Pick<DownloadRow, 'id' | 'state' | 'received' | 'total' | 'path' | 'filename' | 'problem' | 'notice'>): void {
+    this.db.enqueue(
+      'UPDATE downloads SET state = ?, received = ?, total = ?, path = ?, filename = ?, problem = ?, notice = ? WHERE id = ?',
+      row.state, row.received, row.total, row.path, row.filename, row.problem ?? '', row.notice ?? '', row.id,
+    );
+  }
+
+  setResumeInfo(id: number, info: DownloadResumeInfo): void {
+    this.db.enqueue(
+      'UPDATE downloads SET etag = ?, last_modified = ?, mime = ?, url_chain = ? WHERE id = ?',
+      info.etag, info.lastModified, info.mime, JSON.stringify(info.urlChain), id,
+    );
+  }
+
+  resumeInfo(id: number): DownloadResumeInfo | null {
+    const r = this.db.get<{ etag: string; last_modified: string; mime: string; url_chain: string }>(
+      'SELECT etag, last_modified, mime, url_chain FROM downloads WHERE id = ?', id,
+    );
+    if (!r) return null;
+    let chain: unknown;
+    try {
+      chain = JSON.parse(r.url_chain || '[]');
+    } catch {
+      chain = [];
+    }
+    const urlChain = Array.isArray(chain) ? chain.filter((u): u is string => typeof u === 'string') : [];
+    return { etag: r.etag, lastModified: r.last_modified, mime: r.mime, urlChain };
+  }
+
+  get(id: number): DownloadRow | null {
+    const r = this.db.get<StoredDownload>(
+      'SELECT id, url, filename, path, state, received, total, start_time AS startTime, problem, notice FROM downloads WHERE id = ?', id,
+    );
+    return r ? toRow(r) : null;
   }
 
   list(limit = 500): DownloadRow[] {
     return this.db
-      .all<Omit<DownloadRow, 'canResume'>>(
-        'SELECT id, url, filename, path, state, received, total, start_time AS startTime FROM downloads ORDER BY start_time DESC LIMIT ?',
+      .all<StoredDownload>(
+        'SELECT id, url, filename, path, state, received, total, start_time AS startTime, problem, notice FROM downloads ORDER BY start_time DESC LIMIT ?',
         limit,
       )
-      .map((r) => ({ ...r, canResume: false }));
+      .map(toRow);
   }
 
   remove(id: number): void {
     this.db.run('DELETE FROM downloads WHERE id = ?', id);
   }
 
-  /** Finished entries only: running downloads stay listed. */
-  clearRange(since: number): void {
+  /** Finished entries only: running downloads stay listed. Returns the removed rows. */
+  clearRange(since: number): DownloadRow[] {
+    const gone = this.db
+      .all<StoredDownload>(
+        "SELECT id, url, filename, path, state, received, total, start_time AS startTime, problem, notice FROM downloads WHERE start_time >= ? AND state NOT IN ('progressing', 'paused')",
+        since,
+      )
+      .map(toRow);
     this.db.run("DELETE FROM downloads WHERE start_time >= ? AND state NOT IN ('progressing', 'paused')", since);
+    return gone;
   }
 
-  /** After a crash, downloads that were running can no longer resume. */
+  /** Downloads that were running when TreeBrower last stopped; they may resume on retry. */
   markStaleInterrupted(): void {
     this.db.run("UPDATE downloads SET state = 'interrupted' WHERE state IN ('progressing', 'paused')");
   }
+}
+
+function toRow(r: StoredDownload): DownloadRow {
+  return {
+    ...r,
+    canResume: false,
+    speed: 0,
+    problem: PROBLEMS.has(r.problem) ? (r.problem as DownloadProblem) : null,
+    notice: NOTICES.has(r.notice) ? (r.notice as DownloadNotice) : null,
+  };
 }
 
 export interface Stores {

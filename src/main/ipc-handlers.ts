@@ -230,7 +230,7 @@ export function registerIpcHandlers(): void {
     const w = winOf(c);
     return ctx.downloads.list(w?.isPrivate ?? false).map((r) => ({ ...r, exists: ctx.downloads.fileExists(r.path) }));
   });
-  onInvoke('downloads:action', ['downloads'], v.obj({ id: v.int(-1e9, 1e9), action: v.oneOf(['pause', 'resume', 'cancel', 'open', 'show', 'remove'] as const) }), (a, c) => {
+  onInvoke('downloads:action', ['downloads'], v.obj({ id: v.int(-1e9, 1e9), action: v.oneOf(['pause', 'resume', 'retry', 'cancel', 'open', 'show', 'remove'] as const) }), (a, c) => {
     ctx.downloads.action(a.id, a.action, winOf(c)?.isPrivate ?? false);
     return true;
   });

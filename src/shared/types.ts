@@ -122,6 +122,15 @@ export interface Bookmark {
 
 export type DownloadState = 'progressing' | 'paused' | 'completed' | 'cancelled' | 'interrupted';
 
+/**
+ * Why a download stopped, as far as TreeBrower can tell. Electron does not report
+ * Chromium's interrupt reason, so the disk and folder are checked when it happens.
+ */
+export type DownloadProblem = 'no-space' | 'no-folder' | 'network';
+
+/** Something the user should know about a download that still worked. */
+export type DownloadNotice = 'restarted' | 'folder-fallback';
+
 export interface DownloadRow {
   id: number;
   url: string;
@@ -132,7 +141,13 @@ export interface DownloadRow {
   total: number;
   startTime: number;
   canResume: boolean;
+  /** Bytes per second right now; 0 when not running. */
+  speed: number;
+  problem: DownloadProblem | null;
+  notice: DownloadNotice | null;
 }
+
+export type DownloadAction = 'pause' | 'resume' | 'retry' | 'cancel' | 'open' | 'show' | 'remove';
 
 export type ThemeSetting = 'system' | 'light' | 'dark';
 
