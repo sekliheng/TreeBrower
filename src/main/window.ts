@@ -423,7 +423,7 @@ export class BrowserWindowCtl {
       if (tab.asleep) tab.wake();
       return;
     }
-    this.switchedAt = Date.now();
+    this.switchedAt = performance.timeOrigin + performance.now();
     const now = Date.now();
     if (prev) {
       prev.lastActive = now;
@@ -667,8 +667,12 @@ export class BrowserWindowCtl {
    * text; otherwise (a new tab) the text is selected only if nothing was typed yet.
    */
   /**
-   * Wall-clock time of the last switch to another tab. Keys can reach the address bar
-   * before the message about the switch does; the UI keeps the ones typed after this time.
+   * Time of the last switch to another tab. Keys can reach the address bar before the
+   * message about the switch does; the UI keeps the ones typed after this time.
+   *
+   * It is on the same clock as the UI's key times (`performance.timeOrigin` plus the
+   * monotonic clock), not `Date.now()`: the wall clock drifts away from the monotonic one,
+   * and on macOS it jumps ahead of it by the length of every sleep.
    */
   private switchedAt = 0;
 

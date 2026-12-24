@@ -457,11 +457,18 @@ function logKey(e: KeyboardEvent): void {
   while (keyLog.length > 0 && (keyLog.length > 200 || keyLog[0]!.at < at - 3000)) keyLog.shift();
 }
 address.addEventListener('keydown', logKey);
-/** The text typed after `since` (wall-clock ms), replayed from the key log. */
+/**
+ * How far before the switch a key may seem to be and still count as typed after it. The
+ * UI's and the main process's clocks start from slightly different origins (about 1 ms
+ * apart), and the first letter can follow "new tab" within a fraction of a millisecond.
+ * Nobody types a letter for the old tab and switches tabs within this time.
+ */
+const SWITCH_SLACK_MS = 25;
+/** The text typed after `since` (ms, on the key-event clock), replayed from the key log. */
 function typedAfter(since: number): string {
   let text = '';
   for (const k of keyLog) {
-    if (k.at <= since) continue;
+    if (k.at <= since - SWITCH_SLACK_MS) continue;
     text = k.key === 'Backspace' ? text.slice(0, -1) : text + k.key;
   }
   return text;
