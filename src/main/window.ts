@@ -441,8 +441,8 @@ export class BrowserWindowCtl {
       if (tab.asleep) tab.wake();
       return;
     }
-    this.switchedAt = performance.timeOrigin + performance.now();
     const now = Date.now();
+    this.switchedAt = now;
     if (prev) {
       prev.lastActive = now;
       if (this.findOpen) prev.stopFind();
@@ -689,9 +689,10 @@ export class BrowserWindowCtl {
    * Time of the last switch to another tab. Keys can reach the address bar before the
    * message about the switch does; the UI keeps the ones typed after this time.
    *
-   * It is on the same clock as the UI's key times (`performance.timeOrigin` plus the
-   * monotonic clock), not `Date.now()`: the wall clock drifts away from the monotonic one,
-   * and on macOS it jumps ahead of it by the length of every sleep.
+   * It is `Date.now()`, as are the UI's key times: the one clock every process reads alike.
+   * `performance.timeOrigin` is not: each process takes it from the wall clock when it starts,
+   * so processes started at different times (before and after the Mac slept, or on a virtual
+   * machine whose clock is being corrected) disagree, by far more than a keystroke.
    */
   private switchedAt = 0;
 

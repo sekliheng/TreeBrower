@@ -74,7 +74,7 @@ export interface UiState {
   uiHeight: number;
   /** A newer TreeBrower version, shown as a dot on the menu button; null when there is none. */
   updateVersion: string | null;
-  /** Time of the last switch to another tab, on the key-event clock (see BrowserWindowCtl.switchedAt). */
+  /** Time of the last switch to another tab, `Date.now()`, the clock of the UI's key log (see BrowserWindowCtl.switchedAt). */
   switchedAt: number;
 }
 

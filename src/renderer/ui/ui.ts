@@ -452,19 +452,20 @@ const keyLog: { at: number; key: string }[] = [];
 function logKey(e: KeyboardEvent): void {
   if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key.length !== 1 && e.key !== 'Backspace') return;
-  const at = performance.timeOrigin + e.timeStamp;
+  // Stamped when handled, on the clock the main process stamps a tab switch with.
+  const at = Date.now();
   keyLog.push({ at, key: e.key });
   while (keyLog.length > 0 && (keyLog.length > 200 || keyLog[0]!.at < at - 3000)) keyLog.shift();
 }
 address.addEventListener('keydown', logKey);
 /**
- * How far before the switch a key may seem to be and still count as typed after it. The
- * UI's and the main process's clocks start from slightly different origins (about 1 ms
- * apart), and the first letter can follow "new tab" within a fraction of a millisecond.
+ * How far before the switch a key may seem to be and still count as typed after it.
+ * `Date.now()` counts whole milliseconds, and the first letter can follow "new tab" within
+ * a fraction of one.
  * Nobody types a letter for the old tab and switches tabs within this time.
  */
 const SWITCH_SLACK_MS = 25;
-/** The text typed after `since` (ms, on the key-event clock), replayed from the key log. */
+/** The text typed after `since` (`Date.now()` ms), replayed from the key log. */
 function typedAfter(since: number): string {
   let text = '';
   for (const k of keyLog) {

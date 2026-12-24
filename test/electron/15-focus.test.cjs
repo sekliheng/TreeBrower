@@ -208,9 +208,12 @@ focusTest('letters typed right after a tab switch are kept when the switch messa
     await ui(w, "(() => { const a = document.getElementById('address'); a.value = 'old text'; a.select(); return 1; })()");
     // The switch happens now; the letters come after it, but the UI reads them before the
     // message about the switch (as on a slow machine).
-    // The same clock the app stamps a switch with (see switchedAt in window.ts); Date.now()
-    // can be tens of milliseconds away from it on a busy machine.
-    const now = () => performance.timeOrigin + performance.now();
+    // The clock the app stamps a switch with (see switchedAt in window.ts).
+    const now = () => Date.now();
+    // How far apart the two processes' performance.timeOrigin clocks are, the clock the app
+    // used before: shown so a run on a machine where they disagree says so.
+    const uiOrigin = await ui(w, 'performance.timeOrigin + performance.now()');
+    console.log(`# UI and main timeOrigin clocks differ by ${(uiOrigin - (performance.timeOrigin + performance.now())).toFixed(1)} ms`);
     const at = now();
     await sleep(20);
     assert.equal(await typeKeys('new', sleep, 4), 0);
