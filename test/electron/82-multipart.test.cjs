@@ -35,7 +35,10 @@ async function finished(tb, id, ms = 60000) {
 
 async function decided(tb, id) {
   await tb.waitFor(() => !['pending', null].includes(tb.ctx.downloads.decisionOf(id)) || rowOf(tb, id)?.state === 'completed', 20000);
-  return tb.ctx.downloads.decisionOf(id);
+  const d = tb.ctx.downloads.decisionOf(id);
+  // Shows why, so a failure on a CI machine says more than "trial-failed".
+  if (d === 'trial-failed') console.log(`# trial failed: ${tb.ctx.downloads.trialProblemOf(id)}`);
+  return d;
 }
 
 async function page(tb, w, dl, q) {

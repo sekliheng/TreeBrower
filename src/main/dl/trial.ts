@@ -10,6 +10,8 @@ export interface TrialResult {
   check: PartCheck;
   /** Bytes written to `file`, which hold the file from `start` on. */
   bytes: number;
+  /** What went wrong when `check` is not 'ok' (for the tests and for debugging). */
+  reason: string;
 }
 
 export interface TrialOptions {
@@ -40,6 +42,7 @@ export async function runTrial(o: TrialOptions): Promise<TrialResult> {
   let bytes = 0;
   let writing = Promise.resolve();
   let check: PartCheck = 'error';
+  let reason = 'no response in time';
   try {
     await new Promise<void>((resolve) => {
       const req = net.request({
@@ -69,10 +72,12 @@ export async function runTrial(o: TrialOptions): Promise<TrialResult> {
       // A redirect here means the address is not the file itself: no trial.
       req.on('redirect', () => {
         check = 'error';
+        reason = 'redirected';
         end();
       });
       req.on('response', (res) => {
         check = checkPartResponse(res.statusCode, res.headers, { start: o.start, end: o.total - 1, total: o.total, validator: o.validator });
+        reason = check === 'ok' ? '' : `status ${res.statusCode}`;
         if (check !== 'ok') {
           end();
           return;
@@ -96,14 +101,18 @@ export async function runTrial(o: TrialOptions): Promise<TrialResult> {
         res.on('end', end);
         res.on('error', end);
       });
-      req.on('error', end);
+      req.on('error', (e) => {
+        if (check !== 'ok') reason = `request failed: ${e.message}`;
+        end();
+      });
       req.end();
     });
     await writing;
-  } catch {
+  } catch (e) {
     check = 'error';
+    reason = `writing: ${e instanceof Error ? e.message : String(e)}`;
   } finally {
     await fh.close().catch(() => {});
   }
-  return { check, bytes };
+  return { check, bytes, reason };
 }

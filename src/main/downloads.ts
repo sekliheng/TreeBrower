@@ -55,6 +55,13 @@ const TRIAL_WAIT_MS = 1500;
 const TRIAL_MS = 2000;
 /** How long the trial waits for its response before giving up (not part of the measurement). */
 const TRIAL_HEADER_MS = 10_000;
+
+/** A short description of an error, with its system code when it has one. */
+function problemText(e: unknown): string {
+  const code = (e as { code?: unknown } | null)?.code;
+  const msg = e instanceof Error ? e.message : String(e);
+  return typeof code === 'string' && !msg.includes(code) ? `${code} ${msg}` : msg;
+}
 /** The trial must be at least this much faster than Chromium alone. */
 const TRIAL_GAIN = 1.2;
 /** A download that stopped on a network problem is tried again after these waits. */
@@ -105,6 +112,8 @@ interface Entry {
   lastBytes: number;
   pageUrl: string;
   decision: MultipartDecision;
+  /** Why the trial failed (which step, and the error), for the tests and for debugging. */
+  trialProblem: string;
   autoRetries: number;
   retryTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -261,7 +270,7 @@ export class DownloadManager {
     return {
       row, isPrivate, tab, item, runner: null, lastPersist: 0, resumeSaved: false, resumeOffset: 0, want, forced: false,
       trial: null, handedOff: false, bucket: new TokenBucket(row.speedLimit), throttledUntil: 0, lastBytes: 0, pageUrl: '',
-      decision: 'pending', autoRetries: 0, retryTimer: null,
+      decision: 'pending', trialProblem: '', autoRetries: 0, retryTimer: null,
     };
   }
 
@@ -463,8 +472,9 @@ export class DownloadManager {
     const ctl = new AbortController();
     entry.trial = ctl;
     void this.trial(entry, ctl.signal)
-      .catch(() => {
+      .catch((e: unknown) => {
         entry.decision = 'trial-failed';
+        entry.trialProblem = `error: ${problemText(e)}`;
       })
       .finally(() => {
         if (entry.trial === ctl) entry.trial = null;
@@ -513,7 +523,10 @@ export class DownloadManager {
       const t2 = performance.now();
       const together = ((item.getReceivedBytes() - r1 + res.bytes) / (t2 - t1)) * 1000;
       const stillRunning = !signal.aborted && entry.item === item && item.getState() === 'progressing' && entry.want === 'run';
-      if (res.check !== 'ok') entry.decision = 'trial-failed';
+      if (res.check !== 'ok') {
+        entry.decision = 'trial-failed';
+        entry.trialProblem = `response: ${res.check} (${res.reason})`;
+      }
       else if (!stillRunning || item.getReceivedBytes() >= start) entry.decision = 'finished-first';
       else if (together < alone * TRIAL_GAIN) entry.decision = 'not-faster';
       else await this.handOff(entry, { url, cookies, validator, chain, trialStart: start, trialBytes: res.bytes, trialFile: file });
@@ -579,8 +592,8 @@ export class DownloadManager {
       // Not enough room for the whole file, or the folder went away: Chromium goes on.
       rmSync(temp, { force: true });
       entry.decision = 'trial-failed';
+      entry.trialProblem = `preparing the file: ${problemText(e)}`;
       resume();
-      void e;
       return;
     }
     if (entry.item !== item || item.getState() !== 'progressing' || entry.want !== 'run') {
@@ -952,6 +965,11 @@ export class DownloadManager {
   /** Why the download stayed with Chromium or moved to parts (tests). */
   decisionOf(id: number): MultipartDecision | null {
     return this.live.get(id)?.decision ?? null;
+  }
+
+  /** Why a download's trial failed, if it did (see Entry.trialProblem). */
+  trialProblemOf(id: number): string {
+    return this.live.get(id)?.trialProblem ?? '';
   }
 
   private find(id: number, isPrivate: boolean): DownloadRow | null {
