@@ -15,7 +15,7 @@ const SEND = new Set([
 
 const RECEIVE = new Set([
   'ui:state', 'ui:focus-omnibox', 'ui:omnibox-done', 'ui:focus-find', 'ui:find-step', 'omni:suggestions',
-  'overlay:show', 'overlay:hide', 'ui:shield',
+  'overlay:show', 'overlay:hide', 'ui:shield', 'ui:tab-memory',
 ]);
 
 contextBridge.exposeInMainWorld('tb', {

@@ -7,7 +7,7 @@ import type { Settings } from '../../src/shared/types.ts';
 
 const DEFAULTS: Settings = {
   searchEngine: DEFAULT_SEARCH_ENGINE, homepage: 'treebrower://newtab/', theme: 'system', downloadDir: '/tmp', sleepMinutes: 10,
-  showBookmarksBar: false, adblockEnabled: true, adblockMode: 'ads-trackers', autoCheckUpdates: true,
+  showBookmarksBar: false, adblockEnabled: true, adblockMode: 'ads-trackers', autoCheckUpdates: true, showTabMemory: true,
 };
 
 /** An in-memory stand-in for the SQLite settings table. */

@@ -25,6 +25,7 @@ const validators: { [K in keyof Settings]: Validator<Settings[K]> } = {
   adblockEnabled: v.bool(),
   adblockMode: v.oneOf(['ads', 'ads-trackers'] as const),
   autoCheckUpdates: v.bool(),
+  showTabMemory: v.bool(),
 };
 
 export class SettingsManager extends EventEmitter<{ change: [key: keyof Settings, settings: Settings] }> {

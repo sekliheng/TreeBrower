@@ -258,6 +258,8 @@ export function registerIpcHandlers(): void {
     broadcastSettings();
     return ctx.settings.all;
   });
+  // TreeBrower's total memory (every process once), for the Settings page only.
+  onInvoke('settings:memory', ['settings'], none, () => ctx.tabMemory.measureTotal());
   onInvoke('settings:pick-download-dir', ['settings'], none, async (_i, c) => {
     const w = winOf(c);
     const opts = { title: 'Choose download folder', defaultPath: ctx.settings.get('downloadDir'), properties: ['openDirectory' as const, 'createDirectory' as const] };

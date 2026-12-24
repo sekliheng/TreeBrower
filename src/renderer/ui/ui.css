@@ -31,6 +31,13 @@ body.win32 #tabstrip, body.linux #tabstrip { padding-right: 142px; }
 .tab .fav { width: 16px; height: 16px; flex: none; display: flex; align-items: center; justify-content: center; }
 .tab .fav img { width: 16px; height: 16px; }
 .tab.asleep .fav { opacity: 0.6; }
+.tab { container-type: inline-size; }
+/* Memory label: never widens the tab or moves its buttons. It gives way first when the
+   tab is narrow, pinned, or needs the room for the audio button. */
+.tab .mem { flex: none; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tab .mem[hidden], .tab.pinned .mem, .tab.narrow .mem { display: none; }
+@container (max-width: 150px) { .tab .mem { display: none; } }
+@container (max-width: 185px) { .tab .audio:not([hidden]) ~ .mem, .tab .mem:has(~ .audio:not([hidden])) { display: none; } }
 .tab .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; mask-image: linear-gradient(to right, #000 85%, transparent); }
 .tab .audio, .tab .close { width: 20px; height: 20px; border-radius: 4px; }
 .tab .audio svg, .tab .close svg { width: 14px; height: 14px; }

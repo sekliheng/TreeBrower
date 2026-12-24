@@ -176,6 +176,9 @@ export class BrowserWindowCtl {
       if (dir === 'left') this.active?.goBack();
       else if (dir === 'right') this.active?.goForward();
     });
+    // The tab memory timer runs only while some window can be seen.
+    const visibility = () => ctx.tabMemory.refresh();
+    for (const ev of ['show', 'hide', 'minimize', 'restore'] as const) w.on(ev as 'show', visibility);
     w.on('close', () => this.onClose());
     w.on('closed', () => this.onClosed());
   }
@@ -187,6 +190,8 @@ export class BrowserWindowCtl {
     this.uiReadyAt = performance.now();
     this.sendStateNow();
     this.revealWindow();
+    // Memory labels sent before the UI could listen were lost: send them all again.
+    ctx.tabMemory.windowClosed(this);
   }
 
   private revealWindow(): void {
@@ -239,6 +244,7 @@ export class BrowserWindowCtl {
     BrowserWindowCtl.all.delete(this.id);
     if (BrowserWindowCtl.lastFocused === this) BrowserWindowCtl.lastFocused = [...BrowserWindowCtl.all.values()].at(-1) ?? null;
     if (this.isPrivate) onPrivateWindowClosed();
+    ctx.tabMemory.windowClosed(this);
   }
 
   close(): void {

@@ -25,6 +25,7 @@ import { AdBlocker } from './adblock/adblock.ts';
 import { FilterUpdater } from './adblock/updater.ts';
 import { addRequestHandlers } from './web-request.ts';
 import { runCommand } from './commands.ts';
+import { TabMemoryMonitor } from './tab-memory.ts';
 import { sendToRole } from './ipc.ts';
 import { UpdateController } from './update/controller.ts';
 
@@ -162,6 +163,7 @@ async function onReady(): Promise<void> {
     adblockEnabled: true,
     adblockMode: 'ads-trackers',
     autoCheckUpdates: true,
+    showTabMemory: true,
   });
   nativeTheme.themeSource = settings.get('theme');
 
@@ -205,6 +207,15 @@ async function onReady(): Promise<void> {
   });
   ctx.adblock.registerIpc();
   ctx.downloads.askQuit = askQuitDuringDownloads;
+  ctx.tabMemory = new TabMemoryMonitor({
+    enabled: () => settings.get('showTabMemory'),
+    windows: () => [...BrowserWindowCtl.all.values()],
+    send: (w, update) => {
+      const wc = w.ui.webContents;
+      if (!wc.isDestroyed()) wc.send('ui:tab-memory', update);
+    },
+    totalChanged: (kb) => sendToRole('settings', 'memory:total', kb),
+  });
   ctx.filterUpdater = new FilterUpdater(ctx.adblock, adblockDir, () => sendToRole('settings', 'adblock:changed', null));
   ctx.updates = new UpdateController({
     current: app.getVersion(),
@@ -239,6 +250,7 @@ async function onReady(): Promise<void> {
     if (key === 'sleepMinutes') ctx.sleep.setSleepMinutes(all.sleepMinutes);
     if (key === 'adblockEnabled') ctx.adblock.setEnabled(all.adblockEnabled);
     if (key === 'adblockMode') ctx.adblock.setMode(all.adblockMode);
+    if (key === 'showTabMemory') ctx.tabMemory.settingChanged();
     if (key === 'showBookmarksBar') {
       for (const w of BrowserWindowCtl.all.values()) {
         w.layout();
@@ -321,6 +333,7 @@ app.on('before-quit', (event) => {
   if (windows) ctx.sessionStore.write(windows);
   ctx.quitting = true;
   ctx.sleep.stop();
+  ctx.tabMemory?.stop();
   ctx.filterUpdater?.stop();
   ctx.updates?.stop();
 });

@@ -1,6 +1,8 @@
 // Browser UI: tab strip, toolbar, address bar, bookmarks bar and find bar.
 // Renders the state main sends; every action is a message back to main.
 import { icon } from '../shared/icons.ts';
+import { formatMemoryKB } from '../../shared/format.ts';
+import { tabTooltip, type TabMemory } from '../../shared/tab-memory.ts';
 import type { ShieldInfo, SuggestionsPayload, TabInfo, UiState } from '../../shared/types.ts';
 
 interface TbApi {
@@ -58,6 +60,11 @@ function makeTab(t: TabInfo): HTMLElement {
   fav.className = 'fav';
   const title = document.createElement('span');
   title.className = 'title';
+  // Memory label: the tooltip carries the same number, so screen readers skip this one
+  // instead of hearing it change every few seconds.
+  const mem = document.createElement('span');
+  mem.className = 'mem';
+  mem.setAttribute('aria-hidden', 'true');
   const audio = document.createElement('button');
   audio.className = 'icon-btn audio';
   audio.hidden = true;
@@ -67,7 +74,7 @@ function makeTab(t: TabInfo): HTMLElement {
   close.title = 'Close tab';
   close.tabIndex = -1;
   close.append(icon('close'));
-  el.append(fav, title, audio, close);
+  el.append(fav, title, mem, audio, close);
 
   close.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -97,9 +104,10 @@ function updateTab(el: HTMLElement, t: TabInfo, active: boolean): void {
   el.classList.toggle('asleep', t.asleep);
   el.setAttribute('aria-selected', String(active));
   const label = t.title || t.url || 'New Tab';
-  el.title = t.asleep ? `${label} (sleeping to save memory)` : label;
   const title = el.querySelector('.title') as HTMLElement;
   if (title.textContent !== label) title.textContent = label;
+  el.dataset.label = label;
+  updateTabMemory(el, t.id);
 
   const fav = el.querySelector('.fav') as HTMLElement;
   const favKey = t.loading ? 'loading' : t.crashed ? 'crashed' : t.favicon ?? (t.url.startsWith('treebrower:') ? 'tree' : 'globe');
@@ -139,6 +147,31 @@ function updateTab(el: HTMLElement, t: TabInfo, active: boolean): void {
   }
 }
 
+// ------------------------------------------------------------------ memory per tab
+
+let showMemory = false;
+const tabMem = new Map<number, TabMemory>();
+
+/** Label and tooltip from the latest reading; a sleeping tab shows no number. */
+function updateTabMemory(el: HTMLElement, id: number): void {
+  const asleep = el.classList.contains('asleep');
+  const m = showMemory && !asleep ? tabMem.get(id) : undefined;
+  const text = m && m.kb !== null ? formatMemoryKB(m.kb) : '';
+  const mem = el.querySelector('.mem') as HTMLElement;
+  if (mem.textContent !== text) mem.textContent = text;
+  mem.hidden = text === '';
+  const tip = tabTooltip(el.dataset.label ?? '', asleep, showMemory ? tabMem.get(id) : undefined);
+  if (el.title !== tip) el.title = tip;
+}
+
+tb.on('ui:tab-memory', (d) => {
+  const u = d as { show: boolean; tabs: TabMemory[] };
+  showMemory = u.show;
+  if (!u.show) tabMem.clear();
+  for (const m of u.tabs) tabMem.set(m.id, m);
+  for (const [id, el] of tabEls) updateTabMemory(el, id);
+});
+
 function renderTabs(s: UiState): void {
   const seen = new Set<number>();
   let prev: Element | null = null;
@@ -158,6 +191,7 @@ function renderTabs(s: UiState): void {
     if (!seen.has(id)) {
       el.remove();
       tabEls.delete(id);
+      tabMem.delete(id);
     }
   }
   const narrow = tabsEl.clientWidth / Math.max(1, s.tabs.filter((t) => !t.pinned).length) < 90;

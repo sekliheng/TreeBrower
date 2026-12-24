@@ -1,6 +1,7 @@
 // Settings: search engine, homepage, theme, download folder, tab sleeping, bookmarks bar,
 // ad blocker, site permissions, clear browsing data and About.
 import { tb, el, dangerButton, iconButton, icon, setTitleIcon, formatBytes } from './common.ts';
+import { formatMemoryKB } from '../../shared/format.ts';
 import type { AdblockInfo, Settings, SitePermission, UpdateInfo, UpdateInstallResult, UpdateProblem } from '../../shared/types.ts';
 
 interface SettingsData {
@@ -131,8 +132,23 @@ function render(d: SettingsData): void {
   }
   const perfStatus = el('div', 'status');
   sleepSel.addEventListener('change', () => void save('sleepMinutes', Number(sleepSel.value), perfStatus));
+  const memLabel = el('label', 'check');
+  const memCheck = el('input');
+  memCheck.type = 'checkbox';
+  memCheck.checked = s.showTabMemory;
+  memCheck.addEventListener('change', () => void save('showTabMemory', memCheck.checked, perfStatus));
+  memLabel.append(memCheck, document.createTextNode('Show'));
+  // Not a live region: the total changes every few seconds and must not be read out each time.
+  const total = el('div', 'mem-total', '');
+  const showTotal = (kb: unknown) => {
+    if (typeof kb === 'number' && kb > 0) total.textContent = `TreeBrower is using ${formatMemoryKB(kb)} in total.`;
+  };
+  void tb.invoke<number>('settings:memory').then(showTotal);
+  tb.on('memory:total', showTotal);
   perf.append(
     setting('Sleep background tabs', 'Frees the memory of tabs you have not used for a while. They reload when you click them. Pinned tabs and tabs playing audio, recording or downloading never sleep.', sleepSel),
+    setting('Show memory usage on tabs', 'Each tab shows the memory its processes use. Tabs of the same site can share a process; the tooltip says when they do.', memLabel),
+    total,
     perfStatus,
   );
 

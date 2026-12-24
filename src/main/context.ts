@@ -11,6 +11,7 @@ import type { SleepManager } from './sleep-manager.ts';
 import type { AdBlocker } from './adblock/adblock.ts';
 import type { FilterUpdater } from './adblock/updater.ts';
 import type { UpdateController } from './update/controller.ts';
+import type { TabMemoryMonitor } from './tab-memory.ts';
 
 export interface AppContext {
   db: Database;
@@ -27,6 +28,7 @@ export interface AppContext {
   adblock: AdBlocker;
   filterUpdater: FilterUpdater;
   updates: UpdateController;
+  tabMemory: TabMemoryMonitor;
   quitting: boolean;
 }
 

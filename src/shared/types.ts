@@ -163,6 +163,8 @@ export interface Settings {
   adblockMode: AdblockMode;
   /** Check for a new TreeBrower version once a day in the background. */
   autoCheckUpdates: boolean;
+  /** Show each tab's memory use on the tab. */
+  showTabMemory: boolean;
 }
 
 export type AdblockMode = 'ads' | 'ads-trackers';
