@@ -23,6 +23,10 @@ export const PRELOAD_ADBLOCK = join(DIST_DIR, 'preload', 'adblock.js');
 export const FILTER_WORKER = join(DIST_DIR, 'main', 'filter-worker.js');
 /** App update code (network, download, verification); loaded only when an update check runs. */
 export const APP_UPDATE_MODULE = join(DIST_DIR, 'main', 'app-update.js');
+/** Multi-part download engine; loaded on the first download big enough to try parts. */
+export const DL_ENGINE_MODULE = join(DIST_DIR, 'main', 'download-engine.js');
+/** Utility process for SHA-256 checks of finished downloads. */
+export const DL_WORKER = join(DIST_DIR, 'main', 'download-worker.js');
 /** Bundled, prebuilt ad blocker engines. */
 export const FILTERS_DIR = join(DIST_DIR, 'filters');
 

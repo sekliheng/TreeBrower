@@ -28,6 +28,9 @@ process.env.TB_ADBLOCK_UPDATE_DELAY_MS = String(24 * 3600 * 1000);
 // App update tests: a mock GitHub (updateserver.cjs); no quiet check runs on its own.
 const updateserver = require('./updateserver.cjs');
 const UPDATE_PORT = AD_PORT + 1;
+// Download manager tests: a server whose connections are each limited in speed.
+const dlserver = require('./dlserver.cjs');
+const DL_PORT = AD_PORT + 2;
 process.env.TB_UPDATE_API_URL = `http://127.0.0.1:${UPDATE_PORT}/repos/sekliheng/TreeBrower/releases/latest`;
 process.env.TB_UPDATE_ASSET_ORIGIN = `http://127.0.0.1:${UPDATE_PORT}`;
 process.env.TB_UPDATE_CHECK_DELAY_MS = String(24 * 3600 * 1000);
@@ -141,10 +144,12 @@ app.whenReady().then(async () => {
   const srv = await startServer();
   const ad = await adserver.start(AD_PORT);
   const upd = await updateserver.start(UPDATE_PORT);
+  await dlserver.start(DL_PORT);
+  const dl = { base: `http://127.0.0.1:${DL_PORT}`, cross: `http://evil.example.test:${DL_PORT}`, state: dlserver.state, data: dlserver.data, SIZE: dlserver.SIZE };
   const base = `http://127.0.0.1:${srv.address().port}`;
   const tb = globalThis.__tb;
   await tb.waitFor(() => tb.BrowserWindowCtl.all.size > 0 && [...tb.BrowserWindowCtl.all.values()][0].uiReadyAt > 0, 30000);
-  const ctx = { tb, base, ad, upd, // A normal window; earlier tests may have closed them all.
+  const ctx = { tb, base, ad, upd, dl, // A normal window; earlier tests may have closed them all.
     win: () => [...tb.BrowserWindowCtl.all.values()].find((w) => !w.isPrivate && !w.isClosed) ?? tb.openWindow(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), assert };
   let failed = 0;
   console.log(`TAP version 13\n1..${tests.length}`);

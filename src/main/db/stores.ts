@@ -1,8 +1,9 @@
 // History, bookmarks, favicons, site settings, app settings and downloads, on top of Database.
 import type { Database } from './database.ts';
 import type {
-  Bookmark, ClearRange, DownloadNotice, DownloadProblem, DownloadRow, HistoryRow, PermissionKind, SitePermission,
+  Bookmark, ClearRange, DownloadEngine, DownloadNotice, DownloadProblem, DownloadRow, HistoryRow, PermissionKind, ShaState, SitePermission,
 } from '../../shared/types.ts';
+import { categoryOf } from '../dl/ranges.ts';
 
 const MAX_TITLE = 1024;
 
@@ -332,10 +333,36 @@ export interface DownloadResumeInfo {
   urlChain: string[];
 }
 
-type StoredDownload = Omit<DownloadRow, 'canResume' | 'speed' | 'problem' | 'notice'> & { problem: string; notice: string };
+/** What a multi-part download needs to continue in a later run. */
+export interface DownloadJobInfo {
+  sourceUrl: string;
+  pageUrl: string;
+  cookies: boolean;
+  etag: string;
+  lastModified: string;
+  urlChain: string[];
+  /** Engine-specific state (video downloads), as JSON. */
+  job: string;
+}
 
-const PROBLEMS = new Set<string>(['no-space', 'no-folder', 'network']);
-const NOTICES = new Set<string>(['restarted', 'folder-fallback']);
+export interface StoredPart {
+  start: number;
+  end: number;
+  pos: number;
+}
+
+const COLUMNS = `id, url, filename, path, state, received, total, start_time AS startTime, problem, notice,
+  engine, kind, speed_limit AS speedLimit, sha256, expected_sha256 AS expectedSha256, sha_state AS shaState`;
+
+type StoredDownload = Omit<DownloadRow, 'canResume' | 'speed' | 'problem' | 'notice' | 'engine' | 'kind' | 'category' | 'connections' | 'waiting' | 'shaState'> & {
+  problem: string; notice: string; engine: string; kind: string; shaState: string;
+};
+
+const PROBLEMS = new Set<string>(['no-space', 'no-folder', 'network', 'expired', 'server']);
+const NOTICES = new Set<string>(['restarted', 'folder-fallback', 'changed']);
+const ENGINES = new Set<string>(['chromium', 'parts', 'video']);
+const SHA_STATES = new Set<string>(['none', 'ok', 'mismatch', 'error']);
+const STATES = new Set<string>(['queued', 'progressing', 'paused', 'completed', 'cancelled', 'interrupted']);
 
 export class DownloadStore {
   private readonly db: Database;
@@ -343,19 +370,23 @@ export class DownloadStore {
     this.db = db;
   }
 
-  insert(row: Omit<DownloadRow, 'id' | 'canResume' | 'speed'>): number {
+  insert(row: Pick<DownloadRow, 'url' | 'filename' | 'path' | 'state' | 'received' | 'total' | 'startTime' | 'problem' | 'notice' | 'engine' | 'kind' | 'speedLimit'>): number {
     return this.db.run(
-      'INSERT INTO downloads (url, filename, path, state, received, total, start_time, problem, notice) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      row.url, row.filename, row.path, row.state, row.received, row.total, row.startTime, row.problem ?? '', row.notice ?? '',
+      'INSERT INTO downloads (url, filename, path, state, received, total, start_time, problem, notice, engine, kind, speed_limit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      row.url, row.filename, row.path, row.state, row.received, row.total, row.startTime, row.problem ?? '', row.notice ?? '', row.engine, row.kind, row.speedLimit,
     ).lastInsertRowid;
   }
 
   /** Progress is batched with other writes; the manager also limits how often it calls this. */
-  update(row: Pick<DownloadRow, 'id' | 'state' | 'received' | 'total' | 'path' | 'filename' | 'problem' | 'notice'>): void {
+  update(row: Pick<DownloadRow, 'id' | 'state' | 'received' | 'total' | 'path' | 'filename' | 'problem' | 'notice' | 'engine' | 'speedLimit'>): void {
     this.db.enqueue(
-      'UPDATE downloads SET state = ?, received = ?, total = ?, path = ?, filename = ?, problem = ?, notice = ? WHERE id = ?',
-      row.state, row.received, row.total, row.path, row.filename, row.problem ?? '', row.notice ?? '', row.id,
+      'UPDATE downloads SET state = ?, received = ?, total = ?, path = ?, filename = ?, problem = ?, notice = ?, engine = ?, speed_limit = ? WHERE id = ?',
+      row.state, row.received, row.total, row.path, row.filename, row.problem ?? '', row.notice ?? '', row.engine, row.speedLimit, row.id,
     );
+  }
+
+  setSha(id: number, sha256: string, expected: string, state: string): void {
+    this.db.enqueue('UPDATE downloads SET sha256 = ?, expected_sha256 = ?, sha_state = ? WHERE id = ?', sha256, expected, state, id);
   }
 
   setResumeInfo(id: number, info: DownloadResumeInfo): void {
@@ -370,61 +401,99 @@ export class DownloadStore {
       'SELECT etag, last_modified, mime, url_chain FROM downloads WHERE id = ?', id,
     );
     if (!r) return null;
-    let chain: unknown;
-    try {
-      chain = JSON.parse(r.url_chain || '[]');
-    } catch {
-      chain = [];
-    }
-    const urlChain = Array.isArray(chain) ? chain.filter((u): u is string => typeof u === 'string') : [];
-    return { etag: r.etag, lastModified: r.last_modified, mime: r.mime, urlChain };
+    return { etag: r.etag, lastModified: r.last_modified, mime: r.mime, urlChain: parseChain(r.url_chain) };
+  }
+
+  setJobInfo(id: number, info: DownloadJobInfo): void {
+    this.db.enqueue(
+      'UPDATE downloads SET source_url = ?, page_url = ?, cookies = ?, etag = ?, last_modified = ?, url_chain = ?, job = ? WHERE id = ?',
+      info.sourceUrl, info.pageUrl, info.cookies ? 1 : 0, info.etag, info.lastModified, JSON.stringify(info.urlChain), info.job, id,
+    );
+  }
+
+  jobInfo(id: number): DownloadJobInfo | null {
+    const r = this.db.get<{ source_url: string; page_url: string; cookies: number; etag: string; last_modified: string; url_chain: string; job: string }>(
+      'SELECT source_url, page_url, cookies, etag, last_modified, url_chain, job FROM downloads WHERE id = ?', id,
+    );
+    if (!r || !r.source_url) return null;
+    return { sourceUrl: r.source_url, pageUrl: r.page_url, cookies: r.cookies === 1, etag: r.etag, lastModified: r.last_modified, urlChain: parseChain(r.url_chain), job: r.job };
+  }
+
+  /** Replaces the saved parts (batched with the progress write of the same moment). */
+  setParts(id: number, parts: readonly StoredPart[]): void {
+    this.db.enqueue('DELETE FROM download_parts WHERE download_id = ?', id);
+    for (const p of parts) this.db.enqueue('INSERT INTO download_parts (download_id, start, end, pos) VALUES (?, ?, ?, ?)', id, p.start, p.end, p.pos);
+  }
+
+  parts(id: number): StoredPart[] {
+    return this.db.all<StoredPart>('SELECT start, end, pos FROM download_parts WHERE download_id = ? ORDER BY start', id);
+  }
+
+  clearParts(id: number): void {
+    this.db.enqueue('DELETE FROM download_parts WHERE download_id = ?', id);
   }
 
   get(id: number): DownloadRow | null {
-    const r = this.db.get<StoredDownload>(
-      'SELECT id, url, filename, path, state, received, total, start_time AS startTime, problem, notice FROM downloads WHERE id = ?', id,
-    );
+    const r = this.db.get<StoredDownload>(`SELECT ${COLUMNS} FROM downloads WHERE id = ?`, id);
     return r ? toRow(r) : null;
   }
 
-  list(limit = 500): DownloadRow[] {
-    return this.db
-      .all<StoredDownload>(
-        'SELECT id, url, filename, path, state, received, total, start_time AS startTime, problem, notice FROM downloads ORDER BY start_time DESC LIMIT ?',
-        limit,
-      )
-      .map(toRow);
+  list(limit = 1000): DownloadRow[] {
+    return this.db.all<StoredDownload>(`SELECT ${COLUMNS} FROM downloads ORDER BY start_time DESC LIMIT ?`, limit).map(toRow);
   }
 
   remove(id: number): void {
     this.db.run('DELETE FROM downloads WHERE id = ?', id);
   }
 
-  /** Finished entries only: running downloads stay listed. Returns the removed rows. */
+  /** Finished entries only: running and waiting downloads stay listed. Returns the removed rows. */
   clearRange(since: number): DownloadRow[] {
-    const gone = this.db
-      .all<StoredDownload>(
-        "SELECT id, url, filename, path, state, received, total, start_time AS startTime, problem, notice FROM downloads WHERE start_time >= ? AND state NOT IN ('progressing', 'paused')",
-        since,
-      )
-      .map(toRow);
-    this.db.run("DELETE FROM downloads WHERE start_time >= ? AND state NOT IN ('progressing', 'paused')", since);
+    const where = "start_time >= ? AND state NOT IN ('progressing', 'paused', 'queued')";
+    const gone = this.db.all<StoredDownload>(`SELECT ${COLUMNS} FROM downloads WHERE ${where}`, since).map(toRow);
+    this.db.run(`DELETE FROM downloads WHERE ${where}`, since);
     return gone;
   }
 
-  /** Downloads that were running when TreeBrower last stopped; they may resume on retry. */
+  /** Downloads that were running or waiting when TreeBrower last stopped; they may resume on retry. */
   markStaleInterrupted(): void {
     this.db.run("UPDATE downloads SET state = 'interrupted' WHERE state IN ('progressing', 'paused')");
   }
+
+  /** Tests: forget batched writes not yet committed, as a crash would. */
+  dropPendingForTests(): void {
+    this.db.dropPending();
+  }
+
+  /** Downloads that were waiting in the queue when TreeBrower last stopped. */
+  queued(): DownloadRow[] {
+    return this.db.all<StoredDownload>(`SELECT ${COLUMNS} FROM downloads WHERE state = 'queued' ORDER BY start_time`).map(toRow);
+  }
+}
+
+function parseChain(json: string): string[] {
+  let chain: unknown;
+  try {
+    chain = JSON.parse(json || '[]');
+  } catch {
+    chain = [];
+  }
+  return Array.isArray(chain) ? chain.filter((u): u is string => typeof u === 'string') : [];
 }
 
 function toRow(r: StoredDownload): DownloadRow {
   return {
     ...r,
+    state: STATES.has(r.state) ? r.state : 'interrupted',
     canResume: false,
     speed: 0,
     problem: PROBLEMS.has(r.problem) ? (r.problem as DownloadProblem) : null,
     notice: NOTICES.has(r.notice) ? (r.notice as DownloadNotice) : null,
+    engine: ENGINES.has(r.engine) ? (r.engine as DownloadEngine) : 'chromium',
+    kind: r.kind === 'video' ? 'video' : 'file',
+    category: categoryOf(r.filename),
+    connections: 0,
+    waiting: null,
+    shaState: SHA_STATES.has(r.shaState) ? (r.shaState as ShaState) : 'none',
   };
 }
 

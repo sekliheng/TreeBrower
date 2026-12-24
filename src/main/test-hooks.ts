@@ -65,15 +65,23 @@ async function mainMemory(): Promise<Record<string, number>> {
   };
 }
 
-export function waitFor(cond: () => boolean, timeoutMs = 20_000, stepMs = 50): Promise<void> {
+/** Waits until `cond` (sync or async) returns something truthy, and returns it. */
+export function waitFor<T>(cond: () => T | Promise<T>, timeoutMs = 20_000, stepMs = 50): Promise<T> {
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
-    const tick = () => {
-      if (cond()) return resolve();
+    const tick = async () => {
+      let v: T;
+      try {
+        v = await cond();
+      } catch (e) {
+        reject(e);
+        return;
+      }
+      if (v) return resolve(v);
       if (Date.now() - t0 > timeoutMs) return reject(new Error('waitFor timed out'));
       setTimeout(tick, stepMs);
     };
-    tick();
+    void tick();
   });
 }
 

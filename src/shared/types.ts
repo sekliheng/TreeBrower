@@ -46,6 +46,8 @@ export interface DownloadSummary {
   active: number;
   /** 0..1, or -1 if any active download has an unknown size. */
   progress: number;
+  /** Bytes per second across every running download and torrent. */
+  speed: number;
 }
 
 export interface BookmarkBarItem {
@@ -120,16 +122,24 @@ export interface Bookmark {
   favicon: string | null;
 }
 
-export type DownloadState = 'progressing' | 'paused' | 'completed' | 'cancelled' | 'interrupted';
+/** 'queued' waits for a free place in the queue (or for the schedule to start). */
+export type DownloadState = 'queued' | 'progressing' | 'paused' | 'completed' | 'cancelled' | 'interrupted';
 
 /**
- * Why a download stopped, as far as TreeBrower can tell. Electron does not report
- * Chromium's interrupt reason, so the disk and folder are checked when it happens.
+ * Why a download stopped, as far as TreeBrower can tell. Chromium does not report the
+ * reason for its own downloads; TreeBrower checks the folder and the free space itself.
  */
-export type DownloadProblem = 'no-space' | 'no-folder' | 'network';
+export type DownloadProblem = 'no-space' | 'no-folder' | 'network' | 'expired' | 'server';
 
-/** Something the user should know about a download that still worked. */
-export type DownloadNotice = 'restarted' | 'folder-fallback';
+/** Something the list should say about a download that is not an error. */
+export type DownloadNotice = 'restarted' | 'folder-fallback' | 'changed';
+
+/** How the file is downloaded: Chromium's own download, TreeBrower's parts, or a video. */
+export type DownloadEngine = 'chromium' | 'parts' | 'video';
+
+export type DownloadCategory = 'video' | 'music' | 'documents' | 'programs' | 'compressed' | 'other';
+
+export type ShaState = 'none' | 'checking' | 'ok' | 'mismatch' | 'error';
 
 export interface DownloadRow {
   id: number;
@@ -145,9 +155,43 @@ export interface DownloadRow {
   speed: number;
   problem: DownloadProblem | null;
   notice: DownloadNotice | null;
+  kind: 'file' | 'video';
+  engine: DownloadEngine;
+  category: DownloadCategory;
+  /** This download's own limit in bytes per second; 0 means none. */
+  speedLimit: number;
+  /** Connections in use now. */
+  connections: number;
+  /** Why a queued download waits. */
+  waiting: 'queue' | 'schedule' | null;
+  /** SHA-256 of the finished file, once checked. */
+  sha256: string;
+  expectedSha256: string;
+  shaState: ShaState;
 }
 
-export type DownloadAction = 'pause' | 'resume' | 'retry' | 'cancel' | 'open' | 'show' | 'remove';
+export type DownloadAction = 'pause' | 'resume' | 'retry' | 'cancel' | 'open' | 'show' | 'remove' | 'start-now';
+export type DownloadBulkAction = 'pause' | 'resume' | 'cancel' | 'retry';
+
+/** One part of a multi-part download, for the details view. */
+export interface DownloadPartInfo {
+  start: number;
+  end: number;
+  pos: number;
+  active: boolean;
+  speed: number;
+}
+
+export interface DownloadDetails {
+  id: number;
+  url: string;
+  /** Where the file actually comes from (after redirects). */
+  source: string;
+  engine: DownloadEngine;
+  parts: DownloadPartInfo[];
+  /** Video downloads: segments done of all segments. */
+  segments: { done: number; total: number } | null;
+}
 
 export type ThemeSetting = 'system' | 'light' | 'dark';
 
@@ -165,6 +209,15 @@ export interface Settings {
   autoCheckUpdates: boolean;
   /** Show each tab's memory use on the tab. */
   showTabMemory: boolean;
+  /** Downloads running at the same time; the rest wait in the queue. */
+  downloadsMaxActive: number;
+  /** All downloads together, in KB per second; 0 means no limit. */
+  downloadSpeedLimit: number;
+  /** Start and stop the download queue at set times (while TreeBrower is open). */
+  downloadScheduleEnabled: boolean;
+  /** "HH:MM", local time. */
+  downloadScheduleStart: string;
+  downloadScheduleStop: string;
 }
 
 export type AdblockMode = 'ads' | 'ads-trackers';

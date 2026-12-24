@@ -7,6 +7,8 @@ const PROBLEM_TEXT: Record<DownloadProblem, string> = {
   'no-space': 'Failed – not enough disk space. Free some space, then retry.',
   'no-folder': 'Failed – the download folder is missing. Check it in Settings, then retry.',
   network: 'Failed – network or server problem',
+  expired: 'Failed – the download link has expired. Start the download again from its page.',
+  server: 'Failed – the server stopped sending the file',
 };
 
 type Row = DownloadRow & { exists: boolean };

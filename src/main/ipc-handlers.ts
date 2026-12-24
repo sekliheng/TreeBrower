@@ -1,7 +1,7 @@
 // Every IPC endpoint, with the roles allowed to call it and the shape of its input.
 import { app, dialog, type WebContents } from 'electron';
 import { ctx } from './context.ts';
-import { onInvoke, onMessage, sendToRole, type Caller } from './ipc.ts';
+import { onInvoke, onMessage, senderRole, sendTo, sendToRole, type Caller } from './ipc.ts';
 import { BrowserWindowCtl, broadcastBookmarksChanged, tabForWebContents } from './window.ts';
 import { popupMainMenu, popupTabMenu } from './menu.ts';
 import { openInternal } from './commands.ts';
@@ -61,15 +61,28 @@ export function notifyBookmarksChanged(): void {
   sendToRole('newtab', 'bookmarks:changed', null);
 }
 
+/** A SHA-256 in hex (any case, spaces around allowed), or '' to only compute it. */
+const sha256Hex = (x: unknown, p = 'expected'): string => {
+  const t = v.str(80)(x, p).trim().toLowerCase();
+  if (t !== '' && !/^[0-9a-f]{64}$/.test(t)) throw new Error(`${p}: not a SHA-256`);
+  return t;
+};
+
 let downloadsTimer: ReturnType<typeof setTimeout> | null = null;
-/** Throttled to 4 updates a second. */
+/**
+ * At most two updates a second, and only to a downloads page that can be seen (the active
+ * tab of a shown window). A hidden page reloads its list when it is shown again.
+ */
 export function notifyDownloadsChanged(): void {
   if (downloadsTimer) return;
   downloadsTimer = setTimeout(() => {
     downloadsTimer = null;
-    sendToRole('downloads', 'downloads:changed', null);
-    for (const w of BrowserWindowCtl.all.values()) w.scheduleState();
-  }, 250);
+    for (const w of BrowserWindowCtl.all.values()) {
+      const t = w.active;
+      if (t && t.wc && w.isVisible() && senderRole(t.wc) === 'downloads') sendTo(t.wc, 'downloads:changed', null);
+      w.scheduleState();
+    }
+  }, 500);
 }
 
 export function registerIpcHandlers(): void {
@@ -230,8 +243,23 @@ export function registerIpcHandlers(): void {
     const w = winOf(c);
     return ctx.downloads.list(w?.isPrivate ?? false).map((r) => ({ ...r, exists: ctx.downloads.fileExists(r.path) }));
   });
-  onInvoke('downloads:action', ['downloads'], v.obj({ id: v.int(-1e9, 1e9), action: v.oneOf(['pause', 'resume', 'retry', 'cancel', 'open', 'show', 'remove'] as const) }), (a, c) => {
+  onInvoke('downloads:action', ['downloads'], v.obj({ id: v.int(-1e9, 1e9), action: v.oneOf(['pause', 'resume', 'retry', 'cancel', 'open', 'show', 'remove', 'start-now'] as const) }), (a, c) => {
     ctx.downloads.action(a.id, a.action, winOf(c)?.isPrivate ?? false);
+    return true;
+  });
+  onInvoke('downloads:bulk', ['downloads'], v.obj({ action: v.oneOf(['pause', 'resume', 'cancel', 'retry'] as const) }), (a, c) => {
+    ctx.downloads.bulk(a.action, winOf(c)?.isPrivate ?? false);
+    return true;
+  });
+  onInvoke('downloads:details', ['downloads'], v.obj({ id: v.int(-1e9, 1e9) }), (a, c) => ctx.downloads.details(a.id, winOf(c)?.isPrivate ?? false));
+  onInvoke('downloads:limit', ['downloads'], v.obj({ id: v.int(-1e9, 1e9), kbps: v.int(0, 10_000_000) }), (a, c) => {
+    ctx.downloads.setLimit(a.id, a.kbps, winOf(c)?.isPrivate ?? false);
+    return true;
+  });
+  // A pasted link: only http and https addresses are downloaded.
+  onInvoke('downloads:add', ['downloads'], v.obj({ url: webUrl }), (a, c) => ctx.downloads.addLink(a.url, winOf(c)?.isPrivate ?? false));
+  onInvoke('downloads:verify', ['downloads'], v.obj({ id: v.int(-1e9, 1e9), expected: sha256Hex }), (a, c) => {
+    ctx.downloads.verify(a.id, a.expected, winOf(c)?.isPrivate ?? false);
     return true;
   });
   onInvoke('downloads:clear', ['downloads'], none, (_i, c) => {

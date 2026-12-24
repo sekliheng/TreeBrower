@@ -5,6 +5,13 @@ import type { Settings } from '../shared/types.ts';
 import { SEARCH_ENGINES, NEW_TAB_URL } from '../shared/url.ts';
 import { v, webUrl, type Validator } from '../shared/validate.ts';
 
+/** "HH:MM" on a 24-hour clock. */
+const clockTime: Validator<string> = (x, p = 'time') => {
+  const t = v.str(5, 5)(x, p);
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) throw new Error(`${p}: not a time`);
+  return t;
+};
+
 export const SLEEP_CHOICES = [0, 5, 10, 15, 30, 60, 120] as const;
 
 const validators: { [K in keyof Settings]: Validator<Settings[K]> } = {
@@ -26,6 +33,11 @@ const validators: { [K in keyof Settings]: Validator<Settings[K]> } = {
   adblockMode: v.oneOf(['ads', 'ads-trackers'] as const),
   autoCheckUpdates: v.bool(),
   showTabMemory: v.bool(),
+  downloadsMaxActive: v.int(1, 10),
+  downloadSpeedLimit: v.int(0, 10_000_000),
+  downloadScheduleEnabled: v.bool(),
+  downloadScheduleStart: clockTime,
+  downloadScheduleStop: clockTime,
 };
 
 export class SettingsManager extends EventEmitter<{ change: [key: keyof Settings, settings: Settings] }> {

@@ -10,7 +10,7 @@ import { SettingsManager } from './settings.ts';
 import { installInternalProtocol, registerSchemePrivileges } from './protocol.ts';
 import { confirmExternal, installGlobalSecurity } from './security.ts';
 import { PermissionManager } from './permissions.ts';
-import { DownloadManager } from './downloads.ts';
+import { DownloadManager, confirmOpenProgramDialog } from './downloads.ts';
 import { SessionStore } from './session-store.ts';
 import { SleepManager } from './sleep-manager.ts';
 import { installAppMenu } from './menu.ts';
@@ -164,6 +164,11 @@ async function onReady(): Promise<void> {
     adblockMode: 'ads-trackers',
     autoCheckUpdates: true,
     showTabMemory: true,
+    downloadsMaxActive: 3,
+    downloadSpeedLimit: 0,
+    downloadScheduleEnabled: false,
+    downloadScheduleStart: '02:00',
+    downloadScheduleStop: '07:00',
   });
   nativeTheme.themeSource = settings.get('theme');
 
@@ -187,6 +192,8 @@ async function onReady(): Promise<void> {
       downloadDir: () => settings.get('downloadDir'),
       fallbackDir: () => app.getPath('downloads'),
       changed: notifyDownloadsChanged,
+      settings: () => settings.all,
+      confirmOpenProgram: confirmOpenProgramDialog,
     }),
     sessionStore: new SessionStore(userData),
     sleep: new SleepManager(allTabs, settings.get('sleepMinutes')),
@@ -251,6 +258,7 @@ async function onReady(): Promise<void> {
     if (key === 'adblockEnabled') ctx.adblock.setEnabled(all.adblockEnabled);
     if (key === 'adblockMode') ctx.adblock.setMode(all.adblockMode);
     if (key === 'showTabMemory') ctx.tabMemory.settingChanged();
+    if (key.startsWith('download') && key !== 'downloadDir') ctx.downloads.settingsChanged();
     if (key === 'showBookmarksBar') {
       for (const w of BrowserWindowCtl.all.values()) {
         w.layout();

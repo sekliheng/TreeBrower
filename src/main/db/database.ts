@@ -2,7 +2,7 @@
 // so the same code runs under plain Node in unit tests.
 import { DatabaseSync, type StatementSync, type SQLInputValue } from 'node:sqlite';
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const MIGRATIONS: Record<number, string> = {
   1: `
@@ -74,6 +74,27 @@ const MIGRATIONS: Record<number, string> = {
     ALTER TABLE downloads ADD COLUMN url_chain TEXT NOT NULL DEFAULT '';
     ALTER TABLE downloads ADD COLUMN problem TEXT NOT NULL DEFAULT '';
     ALTER TABLE downloads ADD COLUMN notice TEXT NOT NULL DEFAULT '';
+  `,
+  // 1.4.0: the download manager. Multi-part downloads keep each part's exact progress;
+  // existing rows stay as Chromium downloads of kind 'file'.
+  3: `
+    ALTER TABLE downloads ADD COLUMN engine TEXT NOT NULL DEFAULT 'chromium';
+    ALTER TABLE downloads ADD COLUMN kind TEXT NOT NULL DEFAULT 'file';
+    ALTER TABLE downloads ADD COLUMN source_url TEXT NOT NULL DEFAULT '';
+    ALTER TABLE downloads ADD COLUMN page_url TEXT NOT NULL DEFAULT '';
+    ALTER TABLE downloads ADD COLUMN cookies INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE downloads ADD COLUMN speed_limit INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE downloads ADD COLUMN sha256 TEXT NOT NULL DEFAULT '';
+    ALTER TABLE downloads ADD COLUMN expected_sha256 TEXT NOT NULL DEFAULT '';
+    ALTER TABLE downloads ADD COLUMN sha_state TEXT NOT NULL DEFAULT 'none';
+    ALTER TABLE downloads ADD COLUMN job TEXT NOT NULL DEFAULT '';
+    CREATE TABLE download_parts (
+      download_id INTEGER NOT NULL REFERENCES downloads(id) ON DELETE CASCADE,
+      start INTEGER NOT NULL,
+      end INTEGER NOT NULL,
+      pos INTEGER NOT NULL,
+      PRIMARY KEY (download_id, start)
+    ) WITHOUT ROWID;
   `,
 };
 
@@ -175,6 +196,13 @@ export class Database {
       this.flushTimer = setTimeout(() => this.flush(), this.flushDelayMs);
       this.flushTimer.unref?.();
     }
+  }
+
+  /** Tests: drop queued writes without committing them (what a crash loses). */
+  dropPending(): void {
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
+    this.queue = [];
   }
 
   get pendingWrites(): number {

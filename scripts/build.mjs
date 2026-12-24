@@ -106,6 +106,9 @@ async function main() {
         main: join(src, 'main/main.ts'),
         'filter-worker': join(src, 'main/adblock/update-worker.ts'),
         'app-update': join(src, 'main/update/runtime.ts'),
+        // Loaded on demand by the download manager (src/main/downloads.ts).
+        'download-engine': join(src, 'main/dl/engine.ts'),
+        'download-worker': join(src, 'main/dl/worker.ts'),
       },
       outdir: join(out, 'main'),
       platform: 'node',
