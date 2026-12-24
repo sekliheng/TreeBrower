@@ -41,7 +41,8 @@ test('everything else is a search', () => {
   assert.equal(r?.kind === 'search' && r.url, 'https://duckduckgo.com/?q=red%20tree');
   const g = parseInput('a&b', 'google');
   assert.equal(g?.kind === 'search' && g.url, 'https://www.google.com/search?q=a%26b');
-  assert.equal((parseInput('x', 'unknown-engine') as { url: string }).url, 'https://duckduckgo.com/?q=x');
+  // An unknown saved engine falls back to the default, Google.
+  assert.equal((parseInput('x', 'unknown-engine') as { url: string }).url, 'https://www.google.com/search?q=x');
 });
 
 test('dangerous schemes are blocked', () => {

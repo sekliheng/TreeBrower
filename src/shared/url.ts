@@ -12,9 +12,12 @@ export interface SearchEngine {
   template: string; // `%s` is replaced with the encoded query
 }
 
+/** The default search engine, also used when a saved choice is unknown. */
+export const DEFAULT_SEARCH_ENGINE = 'google';
+
 export const SEARCH_ENGINES: readonly SearchEngine[] = [
-  { id: 'duckduckgo', name: 'DuckDuckGo', template: 'https://duckduckgo.com/?q=%s' },
   { id: 'google', name: 'Google', template: 'https://www.google.com/search?q=%s' },
+  { id: 'duckduckgo', name: 'DuckDuckGo', template: 'https://duckduckgo.com/?q=%s' },
   { id: 'bing', name: 'Bing', template: 'https://www.bing.com/search?q=%s' },
   { id: 'brave', name: 'Brave Search', template: 'https://search.brave.com/search?q=%s' },
   { id: 'startpage', name: 'Startpage', template: 'https://www.startpage.com/do/search?q=%s' },
@@ -22,7 +25,7 @@ export const SEARCH_ENGINES: readonly SearchEngine[] = [
 ];
 
 export function getSearchEngine(id: string): SearchEngine {
-  return SEARCH_ENGINES.find((e) => e.id === id) ?? SEARCH_ENGINES[0]!;
+  return SEARCH_ENGINES.find((e) => e.id === id) ?? SEARCH_ENGINES.find((e) => e.id === DEFAULT_SEARCH_ENGINE)!;
 }
 
 export function searchUrl(query: string, engineId: string): string {

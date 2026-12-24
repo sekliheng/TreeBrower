@@ -19,7 +19,7 @@ import {
   BrowserWindowCtl, allTabs, collectSession, collectSessionForQuit, focusedWindow, openWindow,
   setPrivateWindowClosedHandler, tabForWebContents,
 } from './window.ts';
-import { NEW_TAB_URL, parseInput } from '../shared/url.ts';
+import { DEFAULT_SEARCH_ENGINE, NEW_TAB_URL, parseInput } from '../shared/url.ts';
 import { installTestHooks } from './test-hooks.ts';
 import { AdBlocker } from './adblock/adblock.ts';
 import { FilterUpdater } from './adblock/updater.ts';
@@ -82,7 +82,7 @@ function urlFromArgv(argv: string[]): string | null {
   for (const a of argv.slice(1)) {
     if (a.startsWith('-')) continue;
     if (!/^(https?:\/\/|file:\/\/)/i.test(a)) continue;
-    const p = parseInput(a, 'duckduckgo');
+    const p = parseInput(a, DEFAULT_SEARCH_ENGINE);
     if (p?.kind === 'web') return p.url;
   }
   return null;
@@ -147,7 +147,9 @@ async function onReady(): Promise<void> {
   const db = new Database(join(userData, 'treebrower.sqlite'));
   const stores = createStores(db);
   const settings = new SettingsManager(stores.settings, {
-    searchEngine: 'duckduckgo',
+    // Google since 1.3.0. Only a choice the user made is saved (see SettingsManager.set), so
+    // people still on the old default (DuckDuckGo) move to Google; a saved choice is kept.
+    searchEngine: DEFAULT_SEARCH_ENGINE,
     homepage: NEW_TAB_URL,
     theme: 'system',
     downloadDir: app.getPath('downloads'),
