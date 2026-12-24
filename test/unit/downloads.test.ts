@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { PARTIAL_SUFFIX, diagnose, safeFilename, uniquePath } from '../../src/main/download-files.ts';
 
 test('unsafe file names are cleaned', () => {
@@ -15,12 +16,14 @@ test('unsafe file names are cleaned', () => {
 });
 
 test('duplicate names get a number; kept partial files and running downloads count as taken', () => {
-  const files = new Set(['/d/a.zip', '/d/a (1).zip', `/d/b.zip${PARTIAL_SUFFIX}`]);
+  // Paths are built with the platform's separator, as the app builds them.
+  const d = (name: string) => join('/d', name);
+  const files = new Set([d('a.zip'), d('a (1).zip'), d(`b.zip${PARTIAL_SUFFIX}`)]);
   const exists = (p: string) => files.has(p);
-  assert.equal(uniquePath('/d', 'a.zip', new Set(), exists), '/d/a (2).zip');
-  assert.equal(uniquePath('/d', 'b.zip', new Set(), exists), '/d/b (1).zip');
-  assert.equal(uniquePath('/d', 'c.zip', new Set(['/d/c.zip']), exists), '/d/c (1).zip');
-  assert.equal(uniquePath('/d', 'new.zip', new Set(), exists), '/d/new.zip');
+  assert.equal(uniquePath('/d', 'a.zip', new Set(), exists), d('a (2).zip'));
+  assert.equal(uniquePath('/d', 'b.zip', new Set(), exists), d('b (1).zip'));
+  assert.equal(uniquePath('/d', 'c.zip', new Set([d('c.zip')]), exists), d('c (1).zip'));
+  assert.equal(uniquePath('/d', 'new.zip', new Set(), exists), d('new.zip'));
 });
 
 test('a stopped download is explained: missing folder, full disk, else network', () => {
