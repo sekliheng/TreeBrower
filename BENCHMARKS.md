@@ -143,6 +143,96 @@ Measured in a development build with the same download code, by downloading the 
 
 **ParallelDownloading (tested, not enabled).** With Chromium's `ParallelDownloading` feature on, a download from an HTTP/1.1 server that supports ranges is split into a few requests. On thinkbroadband.com (3 alternating rounds) it was faster in both browsers: TreeBrower 14.2 → 19.9 MB/s (median), Chrome 14.4 → 21.1 MB/s. On GitHub (HTTP/2) it makes no difference: Chromium does not split HTTP/2 downloads, and the runs varied from 13 to 31 MB/s either way. It stays off because the partial file of a split download has gaps, and Electron's `createInterruptedDownload` (which resumes downloads after a restart) takes a single offset. With the feature on, the resume-after-restart test produced a file with the wrong SHA-256. Correct files matter more than a faster download on some servers.
 
+## Download manager, video downloads, torrents (1.4.0)
+
+### Startup and idle memory
+
+Packaged arm64 builds: the released 1.3.1 disk image and 1.4.0, 5 alternating launches each (a warm-up launch, then a measured one with a blank tab). Each cell is the median; the runs are in parentheses. The 1.4.0 build was made before the last fixes (fullscreen, the new-tab focus clock, and the multi-part trial timing), none of which run at startup.
+
+| Measurement | 1.3.1 | 1.4.0 |
+|---|---|---|
+| Launch to usable window | 410 ms (466, 405, 455, 410, 398) | 426 ms (434, 406, 426, 480, 419) |
+| Main process: start to usable window | 279 ms | 281 ms |
+| Main process: private memory | 61.8 MB (59.6, 61.7, 62.7, 61.8, 62.8) | 61.9 MB (63.1, 61.9, 63.0, 61.8, 61.7) |
+| Main process: JavaScript heap | 7.7 MB | 8.0 MB |
+| Total memory, all processes (working sets) | 489.1 MB (470.8–490.0) | 490.8 MB (486.9–491.2) |
+| Idle CPU, all processes | 0.19 % (0.18–0.21) | 0.18 % (0.01–0.19) |
+| Processes | 5 | 5 |
+
+The runs overlap in every row: no measurable change. The download engine, the video code and the torrent code are separate bundles that load only when first used; the torrent benchmark below confirms the torrent code is not loaded at startup.
+
+### Download speed
+
+Measured with a development build and Google Chrome 159 (headless, driven through its DevTools protocol), on the same machine and network. The time runs from the moment the download appears to its end; every file's SHA-256 was checked.
+
+**A server that limits each connection** (local HTTP/1.1 server, 4 MB/s per connection, 100 MiB file, 3 alternating rounds). This is the case the multi-part downloader is for.
+
+| | TreeBrower 1.4.0 | TreeBrower 1.3.1 | Chrome 159 |
+|---|---|---|---|
+| Speed | 6.9, 6.9, 6.6 MB/s | 3.9, 3.9, 3.9 MB/s | 3.9, 3.9, 3.9 MB/s |
+| Engine | parts (5 connections) | Chromium | Chromium |
+| Main process, extra private memory | 30.1, 28.4, 31.9 MB | – | – |
+| Main process CPU for the download | 0.85–0.91 s | – | – |
+
+The first 3.5 s run on one connection while the trial decides. The test server itself does not reach 4 MB/s on five connections at once: five parallel `curl` range requests took 11.3 s for the same file (8.8 MB/s), so 1.4.0 is close to what this server can send.
+
+**The internet** (a home connection, HTTP/1.1: thinkbroadband.com 100 MB; HTTP/2: this project's 1.3.1 disk image on GitHub, 108 MiB). Three browsers in alternating rounds:
+
+| File | TreeBrower 1.4.0 | TreeBrower 1.3.1 | Chrome 159 |
+|---|---|---|---|
+| thinkbroadband.com (HTTP/1.1) | 5.2, 1.9, 2.3 MB/s | 11.4, 2.0, 1.8 MB/s | 0.6, 8.1, 1.9 MB/s |
+| GitHub (HTTP/2) | 9.8, 1.8 MB/s, then 2.8, 8.6, 8.3 MB/s | 12.7, 11.9, 1.9 MB/s | 11.6, 2.4, 3.4 MB/s |
+
+In the third GitHub round the parts engine met an answer that did not fit the earlier ones and started the download over through Chromium (as designed; the file arrived intact), so that round has no time; the three GitHub runs after it were measured separately. Then 1.4.0 with the multi-part downloader on and off, 4 alternating rounds:
+
+| File | Multi-part on | Multi-part off |
+|---|---|---|
+| GitHub (HTTP/2) | 6.1, 4.6, 3.6, 4.1 MB/s | 4.6, 4.5, 3.6, 4.9 MB/s |
+| thinkbroadband.com (HTTP/1.1) | 5.4, 3.4, 2.6, 2.8 MB/s | 3.6, 3.5, 5.7, 2.5 MB/s |
+
+- **No improvement on this connection.** The connection varied from 0.6 to 14 MB/s within minutes, more than any difference between the browsers, and with the connection itself as the limit, more connections cannot help. Multi-part helps when the server limits each connection, as in the first table.
+- **No slowdown either:** with multi-part on and off the medians are within the noise.
+- **Main process memory during a multi-part download:** 8.2–17.5 MB extra on the internet runs, 28.4–31.9 MB on the local server (sampled every 500 ms). Target: under 40 MB.
+- On a fast local server without a per-connection limit (1 GiB, about 1 GB/s), the trial keeps Chromium's own download, as it should: splitting would not be faster.
+- These runs were made before the last three download changes: the trial now measures from its response instead of its request (it gave up on slow answers), a limited download uses only the connections its limit needs, and on Windows Chromium's bytes are copied instead of hard-linked. None of them changes an unlimited download on macOS once the trial has decided.
+
+### Torrents
+
+The engine is [rqbit](https://github.com/ikatson/rqbit) 9.1.0 (Rust, Apache-2.0), built from its source release with the SHA-256 checked, and run as a separate program only while a torrent is active.
+
+**Three torrents at once, packaged app** (local tracker and seeders, 3 × 32 MiB, every file checked by SHA-256):
+
+| | macOS arm64 (this machine) | macOS arm64 (CI) | Windows x64 (CI) |
+|---|---|---|---|
+| Time for all three | 3.6 s | 4.7 s | 8.8 s |
+| Torrent helper, peak memory | 17.6 MB | 17.7 MB | 16.4 MB |
+| Main process, private memory before → during | 59.3 → 60.8 MB | 56.2 → 58.1 MB | 86.3 → 88.7 MB |
+| Files intact, helper stopped when idle | yes | yes | yes |
+
+**Real torrents** (the packaged arm64 helper with TreeBrower's settings, 120 s, download limited to 4 MiB/s): Debian 13.8 netinst amd64 and arm64 and Ubuntu 24.04.3 server at once, about 150 peers. Helper memory: peak 46.8 MB, median 43.7 MB. Target: under 150 MB with 3 active torrents.
+
+**Engine test:** the Debian 13.8 netinst image (795 MB) downloaded in 122 s (about 6.5 MB/s) with a peak of 32 MB, and its SHA-256 matched Debian's. qBittorrent is not installed on this machine, so there is no comparison with it.
+
+**Peer limit** (45 s windows on the Debian torrent, two runs in opposite order):
+
+| Peer limit | Run 1 | Run 2 | Peak memory |
+|---|---|---|---|
+| 128 | 10.62 MB/s (121 peers) | 5.24 MB/s | 35–36 MB |
+| 60 | 9.69 MB/s | 8.42 MB/s | 27–28 MB |
+| 30 | 3.51 MB/s | 6.05 MB/s | 23 MB |
+
+TreeBrower uses 60: close to 128 at its best, steadier, with less memory and fewer connections for home routers.
+
+### Installer size
+
+| Installer | 1.3.1 | 1.4.0 | Change |
+|---|---|---|---|
+| macOS Apple Silicon (`.dmg`) | 112,962,301 bytes | 118,878,722 bytes | +5.9 MB |
+| macOS Intel (`.dmg`) | 118,947,414 bytes | 125,616,395 bytes | +6.7 MB |
+| Windows x64 (`.exe`) | 117,039,498 bytes | 121,741,319 bytes | +4.7 MB |
+
+The macOS sizes are from a local build made just before the last fixes, the Windows size from the CI build of the final code (the published installers may differ by a few kilobytes). New in the installer: the torrent helper (15.0 MB uncompressed on Apple Silicon, 16.3 MB on Intel; the disk images are compressed), Mediabunny, and the download, video and torrent code.
+
 ## Targets that were not met
 
 ### Blank tab: 424 MB measured, target under 300 MB

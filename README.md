@@ -10,6 +10,9 @@ A small, fast desktop web browser for macOS and Windows. It runs on the Chromium
 - "Check for updates" against this repository's GitHub releases, with SHA-256 verification
 - Inspect and View Page Source for websites, created only when you open them
 - Memory use shown on each tab
+- A download manager that splits large downloads into parts, with a queue, limits and a schedule
+- A Download button on videos (direct files, HLS and DASH that are not protected)
+- Torrents, with a separate helper program that runs only while it is needed
 - No accounts, sync, extensions, telemetry or AI features
 
 ## Download
@@ -38,7 +41,9 @@ See [Code signing](#code-signing) to remove these warnings.
 | Address bar | Tells URLs from searches, suggests from history and bookmarks, shows whether the connection is secure |
 | History | List by date, search, delete one entry, clear by time range |
 | Bookmarks | Add, edit, remove, optional bookmarks bar |
-| Downloads | Progress, speed and time left, pause, resume, cancel, retry (resumes where the website allows it, also after TreeBrower restarts), open file, show in folder |
+| Download manager | Every website download, automatically: large files from servers that support it download in several parts; queue (3 at once), pause, resume, retry and cancel for one or all, resume after a crash or restart, global and per-download speed limits, categories, search and sort, add a link, a start/stop schedule, a details view with each part's progress, optional SHA-256 check |
+| Video downloads | A Download button on videos (and a toolbar icon, and "Download Video…" in the video's menu) with the qualities, format, size and "Audio only" where the site has a separate audio track. Direct MP4/WebM, and HLS/DASH that are not encrypted. Never for DRM, live streams or services whose terms forbid downloading |
+| Torrents | Magnet links and .torrent files, always with a preview first (files to choose, folder, free space); queue, pause, resume, remove, remove and delete files, speed limits, seeding rule (ratio 1.0 by default), UPnP switch, private torrents respected |
 | Find and zoom | Find in page; zoom is remembered per site |
 | Private windows | In-memory session; nothing is written to disk except files you download |
 | Session restore | Tabs come back after quit or crash; only the active tab loads at startup |
@@ -49,6 +54,11 @@ See [Code signing](#code-signing) to remove these warnings.
 | Memory on tabs | Each tab shows the memory its processes use (for example `145 MB`); the tooltip always has it, and says when tabs share a process. Settings shows TreeBrower's total |
 | Developer tools | **Inspect** (Chromium DevTools at the clicked element) and **View Page Source** (a new tab next to the page), for websites only |
 | Basics | Fullscreen video, printing, right-click menu (back, reload, copy, paste, open link in new tab, save image, view page source, inspect) |
+
+The Download button on a video, and its menu (light theme):
+
+![The Download button on a video](docs/video-button.png)
+![The video download menu](docs/video-menu.png)
 
 Memory on tabs, in the packaged app (dark theme):
 
@@ -172,6 +182,47 @@ TreeBrower checks this repository's [GitHub releases](https://github.com/seklihe
 - **Errors** say what happened (offline, GitHub's rate limit, no installer for this computer, failed download, failed verification), with **Try again** and a link to the releases page.
 - **Cost:** the network and verification code is a separate file (`dist/main/app-update.js`), loaded on the first check, not at startup.
 
+## Downloads, videos and torrents
+
+`treebrower://downloads/` has two tabs, **Download Manager** and **Torrents**, each with a count of active items. `#manager` and `#torrents` open a tab directly, and the page remembers the last one. The toolbar's downloads button shows the progress and speed of both together.
+
+### Download manager
+
+- **Multi-part downloads.** A download over 10 MB from a server that really supports ranges (a correct `206`, a matching `Content-Range`, a known size, and a strong ETag or a Last-Modified date) gets a short trial with 4 parts. TreeBrower takes it over from Chromium only if the parts are faster, and cancels Chromium's download only after the hand-off worked, so one-time links keep working. It adds parts while the speed improves, up to 6 per server, and splits the largest remaining part when one finishes.
+- Every part request sends `If-Range`. If the file changed on the server, the download starts over and says so. A `429` or `503` lowers the number of parts and waits before retrying.
+- Small files, `POST` downloads, `blob:` and `data:` links, and servers without real range support stay with Chromium's own downloader. Chromium's `ParallelDownloading` stays off: its partial files could not be resumed correctly after a restart (see BENCHMARKS.md).
+- Parts are written in place into one temporary file, with a small fixed buffer, and the exact position of every part is saved, so a resume after a crash or a restart is exact. The file gets its name only when it is complete and the right size. No file data passes through IPC.
+- Downloads use the page's own session, so logins, cookies and the referrer work; after a redirect to another site, no cookies or login headers are sent.
+
+### Video downloads
+
+- The button shows on hover, on keyboard focus, for 3 seconds when playback starts, and in fullscreen, at the top corner of the video. It is drawn by an isolated preload in a closed shadow root, counts only real clicks, and only opens TreeBrower's menu: a page can never start a download.
+- Videos are found from response types and addresses in the one shared request handler, never by reading the video data, and matched to the `<video>` elements of the same frame. A `blob:` video uses the playlist of its own frame; when that is uncertain, the toolbar menu lists every option.
+- HLS and DASH downloads fetch 4 segments at a time, retry failed ones, follow the same queue and speed limits, and resume from the segments on disk. Video and audio are joined into one MP4 or WebM **without re-encoding** by [Mediabunny](https://mediabunny.dev/) in a utility process that closes when done.
+- **No button** for DRM or encrypted streams, live streams that are still running, tiny or silent looping videos, and services whose terms forbid downloading (YouTube, Netflix, Spotify and others, in one small list that includes their embedded players). TreeBrower never copies decrypted video, records the screen, or works around logins, paywalls or expiring links.
+- Settings: **Show download button on videos** (on by default) and **Hide button on this site**.
+
+### Torrents
+
+- The engine is [rqbit](https://github.com/ikatson/rqbit) 9.1.0 (Apache-2.0), a separate program written in Rust. It is built from its pinned source release (`scripts/build-rqbit.mjs` checks the crate's SHA-256) and ships next to the app, outside the `asar`. TreeBrower never downloads programs while it runs.
+- The helper starts only while a torrent downloads, seeds or is being looked up, and stops 10 seconds after the last one. After a crash it is started again (at most 3 times in 2 minutes). It never keeps running after TreeBrower quits; one left behind by a crash is stopped at the next launch.
+- Its API listens on `127.0.0.1` only, on a new port each launch, and needs a password made for that launch and passed in its environment, never on the command line. The downloads page never sees it. Website requests to the helper's port are refused inside TreeBrower. Its web UI is not built in.
+- **Nothing starts on its own.** A magnet link (from a website, the address bar or the system) or a `.torrent` file (from a download, **Open .torrent file…**, or dropped on the page) first shows its name, total size, files with checkboxes, the folder and the free space.
+- File names are untrusted: absolute paths, `..`, separators, links, characters Windows does not allow, reserved Windows names and names that differ only in case are refused. A `.torrent` file may be 10 MB and 10,000 files at most.
+- DHT, peer exchange, trackers, TCP and local peer discovery; UPnP port mapping with a switch. 60 peer connections per torrent: measured against 30 and 128 (BENCHMARKS.md). Pieces are verified, and a restart resumes without checking the whole download again.
+- Upload is limited to 1 MB/s by default so it does not choke downloads or browsing. Seeding stops at a ratio of 1.0 by default; Settings can stop it when the download finishes, at another ratio, or keep seeding.
+- Torrents marked **private** use only their trackers: no DHT, peer exchange or local discovery.
+- The first time, TreeBrower explains that other peers see your IP address, that torrents also upload, and that you should only download content you have the right to. There is no torrent search and there are no links to torrent sites.
+- **Settings → Torrents → Make TreeBrower the magnet link app.** TreeBrower never makes this change on its own.
+
+### Files from the internet
+
+Every finished download keeps the system's "from the internet" mark: the `com.apple.quarantine` attribute on macOS, and the Zone.Identifier stream (Mark of the Web) on Windows. This includes videos and torrent files. Downloaded files never open on their own, and TreeBrower asks before opening a program.
+
+### Private windows
+
+Downloads and torrents from a private window are not kept in any list after the last private window closes; the files stay on disk. Private-window torrents use a second helper that keeps nothing on disk, stop when the last private window closes, and come with a reminder that torrents are not anonymous.
+
 ## Memory and speed
 
 - **Sleeping tabs.** After 10 minutes in the background (configurable), a tab saves its URL, title, favicon, scroll position and navigation history (including Chromium's page state), then its `webContents` is closed so the renderer's memory is freed. Clicking the tab restores it.
@@ -181,7 +232,7 @@ TreeBrower checks this repository's [GitHub releases](https://github.com/seklihe
 - **Pages on demand:** the history, bookmarks, downloads and settings pages exist only while their tab is open. Long lists are virtualized.
 - **Database:** SQLite through Node's built-in `node:sqlite`. History writes are batched into one transaction about every 1.5 seconds, and tables are indexed.
 - **Memory on tabs.** One timer for all windows reads `app.getAppMetrics()` every 5 seconds, only while the setting is on and a window is visible (not minimized or hidden). A tab's number is the sum of the distinct processes its main frame and subframes run in (`osProcessId`), since embedded sites can run in their own processes. When tabs share a process, each shows the whole process and the tooltip says "shared with N other tabs"; the total in Settings counts every process once and is never a sum of tab numbers. Only labels that would read differently are sent to the UI. Sleeping tabs show no number. The numbers are `privateBytes` on Windows and `workingSetSize` on macOS, so they can differ a little from Task Manager and Activity Monitor, which count shared memory in their own ways.
-- **Downloads** use Chromium's download system, which writes each file straight to disk; no file data passes through TreeBrower's own code or IPC. Progress reaches the UI at most 4 times a second and the database at most every 2 seconds per download.
+- **Downloads** go straight to disk, through Chromium or through TreeBrower's multi-part engine; no file data passes through IPC. The download, video and torrent code loads only when it is first needed. The downloads page updates at most twice a second, and only while it can be seen; database writes are batched.
 - **Lean UI:** address-bar suggestions are debounced. The browser UI uses system fonts and plain HTML, CSS and TypeScript, with no UI framework. Only the English locales ship.
 
 Real measurements are in [BENCHMARKS.md](BENCHMARKS.md).
@@ -199,7 +250,12 @@ src/
     ipc.ts              sender-checked IPC; ipc-handlers.ts lists every channel
     security.ts         navigation guards, external protocols, certificate handling
     permissions.ts      per-site permission prompts and storage
-    downloads.ts        download manager
+    downloads.ts        download manager: Chromium downloads, the queue, limits, schedule, quit handling
+    dl/                 multi-part engine (built as download-engine.js, loaded on use), video plans,
+                        segment downloads, track joining (video-worker.js, a utility process)
+    video/              video detection and the Download button's menu
+    torrent/            service.ts (always loaded, small), manager.ts and helper.ts (built as
+                        torrent-engine.js, loaded on use): the rqbit helper, queue and seeding
     protocol.ts         treebrower:// scheme with CSP headers
     overlay.ts          popup view for suggestions, permission prompts, bookmark editor, shield panel
     web-request.ts      the single webRequest pipeline per website session
@@ -213,26 +269,37 @@ src/
   shared/       pure code used by main, renderer and tests (URL parsing, sleep rules, session format,
                 update rules: versions, installer choice, URL checks)
   preload/      ui.ts (browser UI and overlay), page.ts (internal pages); fixed channel lists;
-                adblock.ts (cosmetic filtering for web pages; exposes nothing)
+                adblock.ts (cosmetic filtering for web pages; exposes nothing),
+                video.ts (the Download button on videos; exposes nothing)
   renderer/     ui/ (tab strip + toolbar), overlay/, pages/ (internal pages), shared/ (theme.css, icons)
 test/
   unit/         node:test – URL parsing, history, session restore, tab sleep rules, ad blocker, updates
   electron/     integration tests inside the real app, including the 50-tab leak test
 resources/filters/  prebuilt ad blocker engines bundled with the app, and the list versions
+resources/rqbit/    license notices for the torrent helper and the Rust crates in it
 scripts/        build.mjs (esbuild), bench.mjs (benchmarks against the packaged app),
-                build-filters.ts (rebuilds resources/filters)
+                build-filters.ts (rebuilds resources/filters),
+                build-rqbit.mjs (builds the torrent helper from its pinned source),
+                rqbit-notices.mjs (writes resources/rqbit/THIRD-PARTY-NOTICES.txt)
 build/          app icons and logo (used as-is)
 ```
 
 ### Runtime dependencies
 
-SQLite comes with Electron, through `node:sqlite`. The only runtime dependencies are for the ad blocker. All of them are bundled into `dist/` by esbuild, so no `node_modules` folder ships:
+SQLite comes with Electron, through `node:sqlite`. The npm runtime dependencies are bundled into `dist/` by esbuild, so no `node_modules` folder ships:
 
 | Package | Why |
 |---|---|
 | `@ghostery/adblocker` (MPL-2.0) | The filter engine: parses the lists, matches requests, gives cosmetic filters |
 | `@ghostery/adblocker-electron-preload` (MPL-2.0) | Its cosmetic-filter script for web pages |
 | `tldts-experimental` (MIT) | Public suffix list, for the per-site switch (the engine uses it too) |
+| `mediabunny` (MPL-2.0) | Joins downloaded video and audio tracks into one MP4 or WebM without re-encoding; only in the video utility process |
+
+One program ships next to the app:
+
+| Program | Why |
+|---|---|
+| `rqbit` 9.1.0 (Apache-2.0) | The torrent engine. Built from its pinned crate by `scripts/build-rqbit.mjs` without its web UI, Postgres or Prometheus features. Its own license and those of the 343 Rust crates in it are in `rqbit/THIRD-PARTY-NOTICES.txt` next to the app |
 
 `@ghostery/adblocker-electron` is not used. Its session helper replaces any other `webRequest` listener and registers IPC handlers that do not check the sender. It also finds its preload in `node_modules` at run time, which a bundled app does not have. TreeBrower uses the engine and preload packages it is built from, behind its own checked handlers.
 
@@ -240,12 +307,13 @@ Development dependencies are only `electron`, `electron-builder`, `esbuild`, `ty
 
 ## Setup and development
 
-Requirements: Node.js 22 or newer, npm, and macOS or Windows.
+Requirements: Node.js 22 or newer, npm, macOS or Windows, and [Rust](https://rustup.rs/) (stable) to build the torrent helper.
 
 ```sh
 git clone https://github.com/sekliheng/TreeBrower.git
 cd TreeBrower
 npm ci
+node scripts/build-rqbit.mjs   # the torrent helper, into build-cache/ (once; about a minute)
 npm run dev        # development build (source maps) and start
 npm start          # release (minified) build and start
 ```
@@ -259,10 +327,11 @@ npm test               # typecheck, unit tests, release build, Electron integrat
 npm run test:unit      # fast: URL parsing, history, session restore, sleep rules, update rules
 npm run test:electron  # inside Electron: security, tabs, history, downloads, restore after
                        # kill -9, sleeping tabs, the 50-tab leak test, permissions,
-                       # private windows, certificate errors, the ad blocker, updates
+                       # private windows, certificate errors, the ad blocker, updates,
+                       # typing focus, the download manager, video downloads, torrents
 ```
 
-The integration tests start local HTTP and HTTPS servers and need no internet connection.
+The integration tests start local HTTP and HTTPS servers and need no internet connection. `npm run test:electron` runs them through `test/electron/launch.cjs`, which fails the run unless every test reported a result and none failed (a test that ends the app early cannot make a run pass).
 
 - **Ad blocker tests** map real ad network hostnames and test sites to a local server, so the real bundled filter lists apply. They cover:
   - blocking, cosmetic hiding, both modes and the global switch;
@@ -281,6 +350,10 @@ The integration tests start local HTTP and HTTPS servers and need no internet co
   - quiet daily checks, "Later", Settings states and plain-text notes;
   - deleting old update files at startup;
   - that websites and other TreeBrower pages cannot use the update IPC.
+- **Download manager tests** use a local server with ranges, no ranges, wrong ranges, a changed file, expired links, redirects, login cookies, a slow server, `429`, a full disk, a crash and a restart, and check the SHA-256 of every finished file.
+- **Video tests** use our own sample videos (MP4, WebM, HLS with sound in the video and with separate audio, DASH with several qualities), in iframes, several on a page, in fullscreen and on pages that change without reloading; failed segments, resume, restart, expired links; and check that finished files play to the end with sound in sync. Encrypted, live and blocked-service videos show no button, and fake clicks do nothing.
+- **Torrent tests** use a local tracker and seeders (`test/electron/torrentserver.cjs`, our own sample files): .torrent files, magnet links, a downloaded .torrent file, file choice, pause, restart (with fast resume on macOS, a check of the pieces on disk on Windows), bad pieces, unsafe paths, a helper crash, the seeding rule, the private flag, the queue, private windows, quitting, and that websites reach neither the helper nor the torrent IPC. The helper runs there without DHT, local discovery or UPnP.
+- **Typing focus tests** type a sentence key by key into the address bar, the new tab page and website fields while pages load; they take the keyboard, so they run on CI or with `TB_FOCUS_TESTS=1`.
 - **Popup tests** can't move a real mouse in a hidden test window, so they send the click through the browser's input path and press the button from script.
 
 ### Ad blocker manual checklist
@@ -301,6 +374,14 @@ Run these on a packaged build. Check that the shield count changes and that noth
 - [ ] **macOS:** choose **Open installer**, quit TreeBrower, drag it into Applications, choose *Replace*, and confirm the new version under *Settings → About TreeBrower*.
 - [ ] Turn the network off and click **Check for updates**: the offline message and **Try again** appear.
 
+### Downloads, videos and torrents manual checklist
+
+- [ ] **YouTube** still plays normally, with no Download button (its terms forbid downloading).
+- [ ] **A large file** (for example a Linux image from its official mirror): the details show several parts; pause, quit, start again and resume; the SHA-256 matches the published one.
+- [ ] **A video** on a site that allows downloads: the button appears on hover and in fullscreen, the menu lists the qualities, and the file plays.
+- [ ] **A torrent** (for example the official Debian netinst torrent): the preview lists the file; it downloads, its SHA-256 matches Debian's, and seeding stops at ratio 1.0.
+- [ ] **Settings → Torrents → Make TreeBrower the magnet link app**, then open a magnet link from another app.
+
 ### Benchmarks
 
 ```sh
@@ -311,9 +392,13 @@ npm run bench         # runs the packaged app several times and prints real numb
 ## Building installers
 
 ```sh
+node scripts/build-rqbit.mjs --arch arm64 && node scripts/build-rqbit.mjs --arch x64   # macOS
+node scripts/build-rqbit.mjs --arch x64                                                # Windows
 npm run dist:mac   # release/TreeBrower-<version>-mac-arm64.dmg and -mac-x64.dmg
 npm run dist:win   # release/TreeBrower-<version>-win-x64.exe (build on Windows)
 ```
+
+The torrent helper for each architecture must be built first; electron-builder copies it from `build-cache/rqbit/<platform>-<arch>/` into the app, where it is signed with the app. To move to a newer rqbit, change `RQBIT_VERSION` and `RQBIT_CRATE_SHA256` in `scripts/build-rqbit.mjs` (the SHA-256 is the `cksum` in the crates.io index), rebuild, run `node scripts/rqbit-notices.mjs`, and run the torrent tests.
 
 The GitHub Actions workflow (`.github/workflows/build.yml`) builds each installer on its own operating system: macOS on `macos-latest`, Windows on `windows-latest`. Each job typechecks, runs the unit and integration tests, packages the app, benchmarks the packaged app and uploads the installers.
 
@@ -377,6 +462,21 @@ Also keep electron-builder current (`npm install --save-dev --save-exact electro
   - Resuming after a restart needs the server to support range requests with an ETag or Last-Modified date. Otherwise the download starts over, and the list says so.
   - A partial file is kept across a restart with a hard link. On drives without hard links (some network drives), the download starts over.
   - Chromium's ParallelDownloading is off; see BENCHMARKS.md for why.
+  - Multi-part downloads are only tried for files over 10 MB, and only kept when the short trial is faster; on fast servers that already fill the connection, a download stays with Chromium.
+  - Speed limits hold on average, not within every second: a paused connection still receives what fits in its network buffer (about 2 MB), which arrives at once when it resumes. A limited multi-part download therefore uses only as many connections as the limit needs.
+  - On Windows, when a download moves to parts, the bytes Chromium already wrote are copied (Chromium keeps its file locked there); elsewhere a hard link keeps them without copying.
+- **Video downloads:**
+  - Only direct files and HLS/DASH without encryption. Most large video services use DRM or forbid downloading, so they show no button (by design).
+  - A size marked "about" is an estimate from the playlist's bit rate until the download ends.
+  - A video whose playlist addresses expire quickly can fail if it waits in the queue too long; start it again from its page.
+- **Torrents:**
+  - **uTP is off:** rqbit 9.1.0 marks its uTP support as experimental, so the helper uses TCP only. Peers that accept only uTP cannot connect.
+  - **Fast resume** uses rqbit's `--fastresume`, which rqbit still labels experimental. If its saved state does not match the files, rqbit checks the pieces again. rqbit saves which pieces it has every 16 MiB and when it stops, so after the helper crashes, up to 16 MiB per torrent is downloaded again.
+  - **On Windows there is no fast resume:** the helper cannot be stopped cleanly there, so its saved state could be behind. After a restart rqbit checks the pieces already on disk instead, which takes a while for large torrents; nothing is downloaded twice.
+  - **Seeding stops when TreeBrower quits** and starts again at the next launch. TreeBrower does not run in the background.
+  - **Private-window torrents** stop when the last private window closes, and a later resume of such a torrent is not possible (nothing about it is kept).
+  - **Removed torrents' partial pieces:** with only some files chosen, rqbit may write parts of neighbouring files that share a piece; **Remove and delete files** deletes only the chosen files, so such a partial neighbour can stay in the folder.
+  - **The magnet link app on macOS** comes from Launch Services; if no other app handles magnet links, macOS may offer TreeBrower for them even before you choose it in Settings.
 - **View Page Source:** in a restored or woken tab, only the current page stays a source view; earlier back/forward entries return to the page itself.
 - **Shared memory counting:** memory totals from `app.getAppMetrics()` add up each process's working set. On macOS that counts shared system frameworks once per process. See BENCHMARKS.md.
 
@@ -393,6 +493,9 @@ No license has been chosen for TreeBrower yet; all rights are reserved by the au
   - EasyList and EasyPrivacy are dual licensed under **GPLv3** and **CC BY-SA 3.0** (<https://easylist.to/pages/licence.html>).
   - uBlock Origin's lists are **GPLv3** (<https://github.com/uBlockOrigin/uAssets>).
   - The lists' sources and versions are recorded in `resources/filters/filters.json`.
+
+- **Mediabunny** (MPL-2.0) joins video tracks in the video utility process; source: <https://github.com/Vanilagy/mediabunny>.
+- **rqbit** (Apache-2.0), the torrent helper, and the Rust crates compiled into it (mostly MIT and Apache-2.0; also ISC, BSD, Zlib, Unicode-3.0 and MPL-2.0 for `option-ext`): `rqbit/THIRD-PARTY-NOTICES.txt` next to the app lists each crate, its version, license and license text. Source: <https://github.com/ikatson/rqbit>.
 
 `npm run build` writes `dist/THIRD-PARTY-NOTICES.txt`, which ships inside the app. It lists every bundled package, where to get its source, and its license text, plus the filter-list notices.
 

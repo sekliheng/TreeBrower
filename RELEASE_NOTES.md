@@ -1,12 +1,20 @@
 TreeBrower: a small, fast and secure Chromium browser for macOS and Windows.
 
-**New in 1.3.1**
+**New in 1.4.0**
 
-- **YouTube works with the ad blocker on.** Search, videos, Shorts, live streams, seeking, quality changes and fullscreen all work again. The blocker's page scripts declared the same helper names at the top level and broke each other, which stopped YouTube's own scripts. Each one now runs in its own scope, as uBlock Origin runs them.
-- **Inspect and View Page Source.** Right-click a page, or use the menu: **Inspect** opens Chromium DevTools at the element you clicked (F12, Cmd+Option+I on macOS, Ctrl+Shift+I on Windows), and **View Page Source** opens the source in a new tab next to the page (Cmd+Option+U on macOS, Ctrl+U on Windows). Available for websites only, and only when you ask for them: pages can't open them. DevTools use no memory until you open them.
-- **Downloads:** speed and time left; **Retry** for failed or cancelled downloads; resume after a lost connection, and after TreeBrower restarts, when the website supports it (otherwise the download starts over and the list says so). Clear messages for a full disk or a missing folder. TreeBrower asks before quitting while a download runs.
-- **Google is the default search engine** for new installs, and for everyone who never chose one. If you picked a search engine yourself, it stays. The others are still in Settings.
-- **Memory on tabs.** Each tab shows how much memory it uses, and the tooltip always has the number. Sleeping tabs say "Sleeping to save memory". Settings → Memory has a switch, and shows TreeBrower's total.
+- **Typing in a new tab keeps every letter.** Opening a new tab and typing straight away could lose the focus from the address bar, so the rest of the text went nowhere. Pages and popups no longer take the keyboard when they load; only you, or TreeBrower on purpose, move it.
+- **Download manager.** Large downloads from servers that support it download in several parts, and only when that is really faster. Queue (3 at a time), pause, resume, retry and cancel for one or all, resume after a crash or restart, speed limits for all or one download, categories, search and sort, add a link, a start/stop schedule, a details view with each part's progress, and an optional SHA-256 check.
+- **Download button on videos.** Hover a video, or use the toolbar icon or the video's right-click menu, to download it: choose the quality, or audio only where the site offers it. Works for direct MP4 and WebM files, and for HLS and DASH videos that are not protected; video and audio are joined without re-encoding. There is no button for protected (DRM) videos, live streams, or services whose terms forbid downloading, such as YouTube, Netflix and Spotify.
+- **Torrents.** Open magnet links and .torrent files in TreeBrower. You always see the files, the folder and the free space first, and choose which files to download; websites can't start a torrent on their own. Queue, pause, resume, remove (and delete files), speed limits, and seeding that stops at a ratio of 1.0 by default. The engine is rqbit, a separate program that runs only while a torrent is active. Settings has a button to make TreeBrower the app for magnet links; it never does this on its own.
+- **Downloads page** with two tabs, **Download Manager** and **Torrents**. The toolbar button shows the progress of both.
+- Every download, including videos and torrent files, keeps the system's "downloaded from the internet" mark, and nothing opens on its own.
+- **Fullscreen on macOS:** leaving fullscreen with a video player's own button now really leaves it. Before, the page could stay in its fullscreen layout, or the window could stay in fullscreen when the page left straight after entering. (Also in 1.3.1.)
+
+Torrents are not anonymous: other people in a torrent can see your IP address, and torrents also upload. Only download content you have the right to.
+
+**In 1.3.1**
+
+- YouTube works with the ad blocker on. Inspect and View Page Source for websites. Download speed and time left, retry and resume. Google is the default search engine. Memory use on each tab.
 
 **In 1.2.0: Check for updates**
 
