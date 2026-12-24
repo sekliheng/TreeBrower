@@ -610,6 +610,7 @@ export class BrowserWindowCtl {
       find: { open: this.findOpen, active: this.findResult.active, matches: this.findResult.matches },
       uiHeight: this.uiHeight(),
       updateVersion: ctx.updates?.badge ?? null,
+      switchedAt: this.switchedAt,
     };
   }
 

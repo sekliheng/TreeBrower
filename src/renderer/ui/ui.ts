@@ -290,7 +290,13 @@ function renderToolbar(s: UiState): void {
     typedSinceFocus = false;
     suggestions = { items: [], selected: -1 };
   }
-  if (!focused || tabSwitched) {
+  // A switch the UI hears of only now: letters typed after it (before this message) stay.
+  const carried = focused && tabSwitched ? typedAfter(s.switchedAt) : '';
+  if (carried) {
+    address.value = carried;
+    address.setSelectionRange(carried.length, carried.length);
+    address.dispatchEvent(new Event('input'));
+  } else if (!focused || tabSwitched) {
     if (address.value !== n.url) address.value = n.url;
   } else if (!typedSinceFocus && address.value !== n.url) {
     // Focused but untouched (a new tab whose state arrived after the focus): show its

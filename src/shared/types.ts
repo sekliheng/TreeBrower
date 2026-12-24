@@ -72,6 +72,8 @@ export interface UiState {
   uiHeight: number;
   /** A newer TreeBrower version, shown as a dot on the menu button; null when there is none. */
   updateVersion: string | null;
+  /** Wall-clock time of the last switch to another tab (see BrowserWindowCtl.focusOmnibox). */
+  switchedAt: number;
 }
 
 export interface Suggestion {
