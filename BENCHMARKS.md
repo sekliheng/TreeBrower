@@ -108,13 +108,13 @@ The update code is loaded only when a check runs, so startup and idle memory sho
 
 The differences are smaller than the run-to-run spread. In the packaged 1.2.0 app, the update code (`app-update.js`) was not loaded before the first check, and was loaded after it. A check against the real GitHub API took 522 ms.
 
-## Developer tools, downloads, Google, memory on tabs (1.3.0)
+## Developer tools, downloads, Google, memory on tabs (1.3.1)
 
 ### Startup and idle memory
 
-Packaged arm64 builds: the released 1.2.0 disk image and 1.3.0, 5 alternating launches each (a warm-up launch, then a measured one with a blank tab). Each cell is the median; the runs are in parentheses.
+Packaged arm64 builds: the released 1.2.0 disk image and 1.3 (built as 1.3.0; 1.3.1 differs from it only in a unit test and the version number), 5 alternating launches each (a warm-up launch, then a measured one with a blank tab). Each cell is the median; the runs are in parentheses.
 
-| Measurement | 1.2.0 | 1.3.0 |
+| Measurement | 1.2.0 | 1.3 |
 |---|---|---|
 | Launch to usable window | 493 ms (779, 497, 453, 464, 493) | 449 ms (437, 449, 524, 559, 433) |
 | Main process: start to usable window | 342 ms | 295 ms |

@@ -1,6 +1,6 @@
 TreeBrower: a small, fast and secure Chromium browser for macOS and Windows.
 
-**New in 1.3.0**
+**New in 1.3.1**
 
 - **YouTube works with the ad blocker on.** Search, videos, Shorts, live streams, seeking, quality changes and fullscreen all work again. The blocker's page scripts declared the same helper names at the top level and broke each other, which stopped YouTube's own scripts. Each one now runs in its own scope, as uBlock Origin runs them.
 - **Inspect and View Page Source.** Right-click a page, or use the menu: **Inspect** opens Chromium DevTools at the element you clicked (F12, Cmd+Option+I on macOS, Ctrl+Shift+I on Windows), and **View Page Source** opens the source in a new tab next to the page (Cmd+Option+U on macOS, Ctrl+U on Windows). Available for websites only, and only when you ask for them: pages can't open them. DevTools use no memory until you open them.

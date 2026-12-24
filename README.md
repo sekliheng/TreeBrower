@@ -50,7 +50,7 @@ See [Code signing](#code-signing) to remove these warnings.
 | Developer tools | **Inspect** (Chromium DevTools at the clicked element) and **View Page Source** (a new tab next to the page), for websites only |
 | Basics | Fullscreen video, printing, right-click menu (back, reload, copy, paste, open link in new tab, save image, view page source, inspect) |
 
-Memory on tabs, in the packaged 1.3.0 app (dark theme):
+Memory on tabs, in the packaged app (dark theme):
 
 ![Tabs showing their memory use](docs/tab-memory.png)
 
