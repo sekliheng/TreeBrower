@@ -172,7 +172,12 @@ export class Helper {
     args.push('server', 'start');
     if (o.persistence) {
       mkdirSync(o.persistence, { recursive: true });
-      args.push('--persistence-location', o.persistence, '--fastresume');
+      args.push('--persistence-location', o.persistence);
+      // Fast resume trusts rqbit's record of the pieces it has, which it writes every
+      // 16 MiB and when it stops cleanly. On Windows it cannot be stopped cleanly (there are
+      // no signals; stopping it ends it at once), so the record can be behind and pieces
+      // would be downloaded again. There rqbit checks the files on disk at start instead.
+      if (process.platform !== 'win32') args.push('--fastresume');
     } else {
       args.push('--disable-persistence');
     }
