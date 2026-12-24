@@ -14,6 +14,7 @@ import { FILTERS_DIR, PRELOAD_ADBLOCK } from '../env.ts';
 import { siteOfUrl } from '../../shared/site.ts';
 import { loadAndCheck, type BlockMode } from './lists.ts';
 import { cosmeticMessage, type CosmeticMessage } from './messages.ts';
+import { scopedScriptlet } from './scriptlets.ts';
 import { tabsByWebContents, type Tab } from '../tab.ts';
 import type { ShieldInfo } from '../../shared/types.ts';
 import type { RequestHandlers } from '../web-request.ts';
@@ -478,7 +479,10 @@ export class AdBlocker {
     if (active === false) return;
     if (styles.length > 0) f.wc.insertCSS(styles, { cssOrigin: 'user' }).catch(() => {});
     // Scriptlets from uBlock Origin's resources (they defuse ad scripts); main world only.
+    // Each one runs in its own function scope, as uBlock Origin runs them: they declare
+    // helpers (functions, and `class JSONPath`) at their top level, and as separate
+    // top-level scripts those would clash with each other and with the page's globals.
     const frame = event.senderFrame;
-    for (const s of scripts) frame?.executeJavaScript(s).catch(() => {});
+    for (const s of scripts) frame?.executeJavaScript(scopedScriptlet(s)).catch(() => {});
   }
 }
