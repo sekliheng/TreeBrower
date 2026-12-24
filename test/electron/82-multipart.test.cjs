@@ -183,9 +183,12 @@ test('multi-part: an expired link gets a fresh address from the page link; a dea
   const w = win();
   freshDir(tb);
   dl.state.reset();
-  dl.state.expireAfter = 5;
+  // The trial and the first parts use the address more than 3 times: it expires while the
+  // parts start, however many more parts the download would add later.
+  dl.state.expireAfter = 3;
   const t = await page(tb, w, dl, 'expire');
   const id = await start(tb, t, `${dl.base}/mp/go`);
+  assert.equal(await decided(tb, id), 'parts');
   const row = await finished(tb, id);
   assert.equal(row.state, 'completed');
   assert.equal(sha(row.path), dl.data(1, dl.SIZE).sha256);
