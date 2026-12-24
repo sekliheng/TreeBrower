@@ -5,7 +5,7 @@ import { sleepBlocker, tabsToSleep, lowMemoryVictims, isLowMemory, type SleepCan
 const MIN = 60_000;
 const now = 1_000_000_000;
 function tab(id: number, extra: Partial<SleepCandidate> = {}): SleepCandidate {
-  return { id, active: false, pinned: false, asleep: false, hasView: true, audible: false, capturing: false, downloads: 0, unsavedInput: false, lastActive: now - 11 * MIN, ...extra };
+  return { id, active: false, pinned: false, asleep: false, hasView: true, audible: false, capturing: false, downloads: 0, unsavedInput: false, devTools: false, lastActive: now - 11 * MIN, ...extra };
 }
 
 test('an idle background tab sleeps after the timeout', () => {
@@ -26,6 +26,7 @@ test('protected tabs never sleep', () => {
     [{ capturing: true }, 'capturing'],
     [{ downloads: 1 }, 'downloading'],
     [{ unsavedInput: true }, 'unsaved-input'],
+    [{ devTools: true }, 'devtools'],
     [{ asleep: true }, 'asleep'],
     [{ hasView: false }, 'no-view'],
   ];

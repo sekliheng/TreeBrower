@@ -7,6 +7,7 @@ import { runCommand, type Command } from './commands.ts';
 import { focusedWindow, openWindow, type BrowserWindowCtl } from './window.ts';
 import type { Tab } from './tab.ts';
 import { ctx } from './context.ts';
+import { internalPageOf, viewSourceUrl } from '../shared/url.ts';
 
 function cmdItem(label: string, cmd: Command, accelerator?: string, win?: BrowserWindowCtl): MenuItemConstructorOptions {
   return {
@@ -82,6 +83,14 @@ export function installAppMenu(): void {
         { type: 'separator' },
         cmdItem('Always Show Bookmarks Bar', 'toggle-bookmarks-bar', 'Cmd+Shift+B'),
         { role: 'togglefullscreen' },
+        { type: 'separator' },
+        {
+          label: 'Developer',
+          submenu: [
+            cmdItem('View Page Source', 'view-source', 'Cmd+Alt+U'),
+            cmdItem('Developer Tools', 'devtools', 'Cmd+Alt+I'),
+          ],
+        },
       ],
     },
     {
@@ -122,6 +131,7 @@ export function installAppMenu(): void {
 export function popupMainMenu(win: BrowserWindowCtl, x: number, y: number): void {
   const mod = IS_MAC ? 'Cmd' : 'Ctrl';
   const zoom = Math.round((win.active?.zoomFactor ?? 1) * 100);
+  const webTab = win.active?.kind === 'web' || (win.active?.asleep === true && !internalPageOf(win.active.url));
   const template: MenuItemConstructorOptions[] = [
     cmdItem('New Tab', 'new-tab', `${mod}+T`, win),
     cmdItem('New Window', 'new-window', `${mod}+N`, win),
@@ -138,6 +148,9 @@ export function popupMainMenu(win: BrowserWindowCtl, x: number, y: number): void
     { type: 'separator' },
     cmdItem('Find…', 'find', `${mod}+F`, win),
     cmdItem('Print…', 'print', `${mod}+P`, win),
+    { type: 'separator' },
+    { ...cmdItem('View Page Source', 'view-source', IS_MAC ? 'Cmd+Alt+U' : 'Ctrl+U', win), enabled: webTab && !!viewSourceUrl(win.active!.url) },
+    { ...cmdItem('Developer Tools', 'devtools', IS_MAC ? 'Cmd+Alt+I' : 'Ctrl+Shift+I', win), enabled: webTab },
     { type: 'separator' },
     cmdItem('Settings', 'settings', IS_MAC ? 'Cmd+,' : undefined, win),
     cmdItem('Clear Browsing Data…', 'clear-data', `${mod}+Shift+Delete`, win),

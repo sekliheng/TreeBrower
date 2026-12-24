@@ -86,7 +86,8 @@ app.whenReady().then(async () => {
   const base = `http://127.0.0.1:${srv.address().port}`;
   const tb = globalThis.__tb;
   await tb.waitFor(() => tb.BrowserWindowCtl.all.size > 0 && [...tb.BrowserWindowCtl.all.values()][0].uiReadyAt > 0, 30000);
-  const ctx = { tb, base, ad, upd, win: () => [...tb.BrowserWindowCtl.all.values()][0], sleep: (ms) => new Promise((r) => setTimeout(r, ms)), assert };
+  const ctx = { tb, base, ad, upd, // A normal window; earlier tests may have closed them all.
+    win: () => [...tb.BrowserWindowCtl.all.values()].find((w) => !w.isPrivate && !w.isClosed) ?? tb.openWindow(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), assert };
   let failed = 0;
   console.log(`TAP version 13\n1..${tests.length}`);
   for (const [i, t] of tests.entries()) {

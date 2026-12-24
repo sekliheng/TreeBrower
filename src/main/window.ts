@@ -14,7 +14,7 @@ import { handleShortcut } from './shortcuts.ts';
 import { openExternalWithConfirm } from './security.ts';
 import { buildSuggestions } from './omnibox.ts';
 import {
-  NEW_TAB_URL, displayUrl, getScheme, internalPageOf, isBlockedUrl, parseInput, searchUrl,
+  NEW_TAB_URL, displayUrl, getScheme, internalPageOf, isBlockedUrl, parseInput, searchUrl, viewSourceUrl,
 } from '../shared/url.ts';
 import type { SavedTab, SavedWindow } from '../shared/session.ts';
 import type { Suggestion, UiState } from '../shared/types.ts';
@@ -355,9 +355,17 @@ export class BrowserWindowCtl {
   }
 
   /** Open a link next to the current tab. */
-  openInNewTab(url: string, activate: boolean): Tab {
+  openInNewTab(url: string, activate: boolean, userStarted = false): Tab {
     const idx = this.active ? this.tabs.indexOf(this.active) + 1 : this.tabs.length;
-    return this.addTab({ url, index: idx, activate });
+    return this.addTab({ url, index: idx, activate, userStarted });
+  }
+
+  /** View Page Source: a new tab next to `tab`, in the same window and session. */
+  openViewSource(tab: Tab | null = this.active): Tab | null {
+    if (!tab) return null;
+    const src = viewSourceUrl(tab.url);
+    if (!src) return null;
+    return this.addTab({ url: src, userStarted: true, index: this.tabs.indexOf(tab) + 1, activate: true });
   }
 
   setActive(tab: Tab): void {
@@ -499,7 +507,7 @@ export class BrowserWindowCtl {
           contextIsolation: true,
           nodeIntegration: false,
           webSecurity: true,
-          devTools: DEVTOOLS_ENABLED,
+          devTools: true, // popups are websites: Inspect works there as in any web tab
           backgroundThrottling: true,
           safeDialogs: true,
           navigateOnDragDrop: false,
@@ -527,6 +535,12 @@ export class BrowserWindowCtl {
         return;
       case 'external':
         void openExternalWithConfirm(this.win, parsed.url);
+        return;
+      case 'view-source':
+        // Typed or pasted by the user into the address bar or new tab page.
+        if (newTab) this.openInNewTab(parsed.url, true, true);
+        else tab.navigate(parsed.url, true);
+        this.active?.wc?.focus();
         return;
       default:
         if (newTab) this.openInNewTab(parsed.url, true);
@@ -868,6 +882,11 @@ export class BrowserWindowCtl {
       items.push({ label: 'Reload', click: () => tab.reload() });
       sep();
       items.push({ label: 'Print…', click: () => wc.print() });
+    }
+    if (tab.kind === 'web') {
+      sep();
+      if (viewSourceUrl(tab.url)) items.push({ label: 'View Page Source', click: () => this.openViewSource(tab) });
+      items.push({ label: 'Inspect', click: () => tab.inspect({ x: p.x, y: p.y }) });
     }
     while (items.at(-1)?.type === 'separator') items.pop();
     if (items.length === 0) return;

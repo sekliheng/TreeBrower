@@ -6,7 +6,7 @@ import { DEVTOOLS_ENABLED, PRELOAD_PAGE } from './env.ts';
 import { registerSender, unregisterSender } from './ipc.ts';
 import { fetchFavicon } from './favicon.ts';
 import { guardNavigation } from './security.ts';
-import { NEW_TAB_URL, internalPageOf, isBlockedUrl, securityOf, siteKey, type Security } from '../shared/url.ts';
+import { NEW_TAB_URL, internalPageOf, isBlockedUrl, securityOf, siteKey, viewSourceTarget, type Security } from '../shared/url.ts';
 import type { SavedEntry, SavedTab } from '../shared/session.ts';
 import type { TabInfo } from '../shared/types.ts';
 import type { BrowserWindowCtl } from './window.ts';
@@ -68,6 +68,8 @@ export interface TabOptions {
   pinned?: boolean;
   /** Adopt a webContents created by window.open(). */
   webContents?: WebContents;
+  /** The user asked for this address themselves (allows view-source: of a web page). */
+  userStarted?: boolean;
 }
 
 export class Tab {
@@ -127,7 +129,7 @@ export class Tab {
     } else if (opts.webContents) {
       this.adopt(opts.webContents);
     } else {
-      this.navigate(opts.url ?? NEW_TAB_URL);
+      this.navigate(opts.url ?? NEW_TAB_URL, opts.userStarted);
     }
   }
 
@@ -190,7 +192,9 @@ export class Tab {
       allowRunningInsecureContent: false,
       experimentalFeatures: false,
       webviewTag: false,
-      devTools: DEVTOOLS_ENABLED,
+      // Inspect works on websites only; TreeBrower's own pages keep developer tools off
+      // outside development. They are created only when the user opens them.
+      devTools: kind === 'web' || DEVTOOLS_ENABLED,
       backgroundThrottling: true,
       safeDialogs: true,
       navigateOnDragDrop: false,
@@ -351,7 +355,10 @@ export class Tab {
     this.on(wc, 'zoom-changed', (_e: unknown, dir: 'in' | 'out') => this.zoom(dir === 'in' ? 1 : -1));
   }
 
-  private onCommitted(wc: WebContents, url: string, sameDocument: boolean): void {
+  private onCommitted(wc: WebContents, committed: string, sameDocument: boolean): void {
+    // A source view commits the page's own URL; getURL() keeps the view-source: prefix.
+    const shown = wc.getURL();
+    const url = viewSourceTarget(shown) ? shown : committed;
     // Every new document is a visit; in-page changes (pushState) only when the URL changed.
     const isVisit = !sameDocument || url !== this.lastCommittedUrl;
     this.lastCommittedUrl = url;
@@ -398,11 +405,41 @@ export class Tab {
     this.win.tabChanged(this);
   }
 
+  // ---------------------------------------------------------------- developer tools
+
+  /**
+   * Open developer tools for a website, in their own window, at the clicked element if
+   * given. They exist only while open: closing them destroys their webContents.
+   */
+  inspect(at?: { x: number; y: number }): void {
+    const wc = this.wc;
+    if (!wc || !this.canInspect) return;
+    if (!wc.isDevToolsOpened()) wc.openDevTools({ mode: 'detach', activate: true });
+    if (at) wc.inspectElement(Math.round(at.x), Math.round(at.y));
+    else wc.devToolsWebContents?.focus();
+  }
+
+  /** F12 and the menu: open developer tools, or close them if open. */
+  toggleDevTools(): void {
+    const wc = this.wc;
+    if (!wc || !this.canInspect) return;
+    if (wc.isDevToolsOpened()) wc.closeDevTools();
+    else this.inspect();
+  }
+
+  /** Websites only, outside development builds. */
+  get canInspect(): boolean {
+    return this.kind === 'web' || (this.kind === 'internal' && DEVTOOLS_ENABLED);
+  }
+
   // ---------------------------------------------------------------- navigation
 
-  /** Load a URL that has already been parsed and checked. Switches session if needed. */
-  navigate(url: string): void {
-    if (isBlockedUrl(url)) return;
+  /**
+   * Load a URL that has already been parsed and checked. Switches session if needed.
+   * `userStarted` allows view-source: of an http(s) page, which pages can never open.
+   */
+  navigate(url: string, userStarted = false): void {
+    if (isBlockedUrl(url) && !(userStarted && viewSourceTarget(url))) return;
     const kind: ViewKind = internalPageOf(url) ? 'internal' : 'web';
     this.saved = null;
     this.crossForward = null;
@@ -501,7 +538,7 @@ export class Tab {
   reload(ignoreCache = false): void {
     if (this.asleep) return this.wake();
     const wc = this.wc;
-    if (!wc) return this.navigate(this.url);
+    if (!wc) return this.navigate(this.url, true);
     this.hideError();
     this.crashed = false;
     if (this.error?.kind === 'crash' || wc.isCrashed()) {
@@ -551,6 +588,7 @@ export class Tab {
     if (!this.view || this.destroyed || this.error) return false;
     const scroll = await this.readScroll();
     if (!this.view || this.destroyed || this.win.active === this) return false;
+    if (this.wc?.isDevToolsOpened()) return false;
     this.saved = this.snapshotWithScroll(scroll);
     this.destroyView();
     this.crossBack = null;
@@ -577,7 +615,8 @@ export class Tab {
 
   private restoreEntries(entries: SavedEntry[], index: number): void {
     const wc = this.wc!;
-    const usable = entries.filter((e) => !isBlockedUrl(e.url));
+    // A view-source: entry got into the history only because the user opened it.
+    const usable = entries.filter((e) => !isBlockedUrl(e.url) || viewSourceTarget(e.url));
     const sameKind = usable.filter((e) => (internalPageOf(e.url) ? 'internal' : 'web') === this.kind);
     const list = sameKind.length > 0 ? sameKind : [{ url: this.url, title: this.title }];
     const target = entries[index];
@@ -586,6 +625,11 @@ export class Tab {
     if (this.kind === 'internal') {
       const page = internalPageOf(list[idx]!.url);
       if (page) registerSender(wc, page, this.win.id);
+    }
+    // Chromium cannot restore a view-source: entry; load it again instead.
+    if (viewSourceTarget(list[idx]!.url)) {
+      wc.loadURL(list[idx]!.url).catch(() => {});
+      return;
     }
     wc.navigationHistory
       .restore({ entries: list.map(toNavigationEntry), index: idx })
@@ -621,6 +665,8 @@ export class Tab {
       entries = [{ url: this.url, title: this.title }];
       index = 0;
     }
+    // History entries hold a source view's page URL; keep the current one a source view.
+    if (viewSourceTarget(this.url) && entries[index]) entries[index] = { url: this.url, title: this.title };
     // Keep at most 50 entries around the current one.
     if (entries.length > 50) {
       const start = Math.max(0, Math.min(index - 40, entries.length - 50));

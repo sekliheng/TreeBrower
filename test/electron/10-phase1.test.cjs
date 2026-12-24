@@ -22,7 +22,12 @@ test('web pages cannot open internal pages or view-source', async ({ tb, base, w
   await t.wc.executeJavaScript("location.href = 'view-source:" + base + "/page'");
   await sleep(400);
   assert.match(t.wc.getURL(), /guard/);
-  w.navigateInput('view-source:' + base);
+  const before = w.tabs.length;
+  await t.wc.executeJavaScript("window.open('view-source:" + base + "/page')", true);
+  await sleep(400);
+  assert.equal(w.tabs.length, before);
+  // Typed by the user, view-source works only for http and https pages.
+  w.navigateInput('view-source:file:///etc/passwd');
   await sleep(200);
   assert.match(t.url, /guard/);
   w.closeTab(t);

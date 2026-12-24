@@ -32,7 +32,11 @@ export function searchUrl(query: string, engineId: string): string {
   return getSearchEngine(engineId).template.replace('%s', encodeURIComponent(query));
 }
 
-/** Schemes that must never be opened, whether typed or reached by a page. */
+/**
+ * Schemes a page can never open, and that are never opened from a URL alone.
+ * `view-source:` is the one exception TreeBrower makes itself: the user can open the source
+ * of an http or https page (menu, shortcut or typed address); see `viewSourceTarget`.
+ */
 const BLOCKED_SCHEMES = new Set([
   'view-source', 'chrome', 'chrome-extension', 'chrome-untrusted', 'devtools', 'javascript',
   'chrome-error', 'chrome-search', 'filesystem',
@@ -46,6 +50,7 @@ export type ParsedInput =
   | { kind: 'internal'; url: string; page: InternalPage }
   | { kind: 'search'; url: string; query: string }
   | { kind: 'external'; url: string; scheme: string }
+  | { kind: 'view-source'; url: string }
   | { kind: 'blocked'; reason: string };
 
 const SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
@@ -56,6 +61,29 @@ const TLD_RE = /^(?:[a-zA-Z]{2,63}|xn--[a-zA-Z0-9-]{1,59})$/;
 export function getScheme(url: string): string | null {
   const m = SCHEME_RE.exec(url);
   return m ? m[1]!.toLowerCase() : null;
+}
+
+/**
+ * The http or https page shown by a `view-source:` URL, or null for anything else
+ * (another scheme inside, a nested view-source, no URL at all).
+ */
+export function viewSourceTarget(url: string): string | null {
+  const m = /^view-source:(.*)$/is.exec(url.trim());
+  if (!m) return null;
+  let inner: URL;
+  try {
+    inner = new URL(m[1]!);
+  } catch {
+    return null;
+  }
+  if (inner.protocol !== 'http:' && inner.protocol !== 'https:') return null;
+  if (inner.username || inner.password) return null;
+  return inner.href;
+}
+
+/** The `view-source:` address for a page, or null unless it is an http or https page. */
+export function viewSourceUrl(pageUrl: string): string | null {
+  return viewSourceTarget(`view-source:${pageUrl}`) ? `view-source:${new URL(pageUrl).href}` : null;
 }
 
 export function isBlockedUrl(url: string): boolean {
@@ -129,6 +157,11 @@ export function parseInput(raw: string, engineId: string): ParsedInput | null {
   if (!input) return null;
 
   const scheme = getScheme(input);
+  if (scheme === 'view-source') {
+    // Typed by the user: allowed for http and https pages only.
+    const target = viewSourceTarget(input);
+    return target ? { kind: 'view-source', url: `view-source:${target}` } : { kind: 'blocked', reason: 'view-source: works only for http and https pages' };
+  }
   if (scheme && BLOCKED_SCHEMES.has(scheme)) {
     return { kind: 'blocked', reason: `${scheme}: URLs are not available in TreeBrower` };
   }
@@ -174,6 +207,8 @@ export type Security = 'secure' | 'insecure' | 'internal' | 'file' | 'cert-error
 
 export function securityOf(url: string, certError = false): Security {
   if (certError) return 'cert-error';
+  // A source view is as secure as the page it shows.
+  url = viewSourceTarget(url) ?? url;
   const s = getScheme(url);
   if (s === 'https' || s === 'wss') return 'secure';
   if (s === 'http' || s === 'ws') {

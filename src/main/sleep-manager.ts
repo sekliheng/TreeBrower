@@ -1,7 +1,7 @@
 // Puts background tabs to sleep after the configured idle time, and the least recently
 // used ones first when the system runs low on memory.
 import { freemem, totalmem } from 'node:os';
-import { isLowMemory, lowMemoryVictims, tabsToSleep, type MemoryReading, type SleepCandidate } from '../shared/sleep.ts';
+import { isLowMemory, lowMemoryVictims, sleepBlocker, tabsToSleep, type MemoryReading, type SleepCandidate } from '../shared/sleep.ts';
 import type { Tab } from './tab.ts';
 
 const CHECK_INTERVAL_MS = 30_000;
@@ -26,6 +26,7 @@ export function candidateOf(tab: Tab): SleepCandidate {
     capturing: tab.capturing,
     downloads: tab.downloads,
     unsavedInput: false, // checked asynchronously just before sleeping
+    devTools: tab.wc?.isDevToolsOpened() ?? false,
     lastActive: tab.lastActive,
   };
 }
@@ -68,7 +69,7 @@ export class SleepManager {
       if (await tab.hasUnsavedInput()) continue;
       // Re-check: the tab may have become active or audible while we waited.
       const c = candidateOf(tab);
-      if (c.active || c.pinned || c.audible || c.capturing || c.downloads > 0 || !c.hasView) continue;
+      if (sleepBlocker(c) !== null) continue;
       if (await tab.sleep()) slept++;
     }
     return slept;

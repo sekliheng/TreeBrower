@@ -7,6 +7,8 @@ import { ctx } from './context.ts';
 import { BrowserWindowCtl, allTabs, openWindow } from './window.ts';
 import { tabsByWebContents, type Tab } from './tab.ts';
 import { runCommand } from './commands.ts';
+import { candidateOf } from './sleep-manager.ts';
+import { sleepBlocker } from '../shared/sleep.ts';
 
 export interface MetricsSnapshot {
   totalWorkingSetMB: number;
@@ -222,6 +224,7 @@ export function installTestHooks(startedAt: number): void {
   if (process.env.TB_TEST_HOOKS === '1' && !app.isPackaged) {
     (globalThis as Record<string, unknown>).__tb = {
       ctx, BrowserWindowCtl, openWindow, allTabs, snapshot, waitFor, tabsByWebContents, startedAt, runCommand,
+      sleepBlockerOf: (tab: Tab) => sleepBlocker(candidateOf(tab)),
     };
   }
   const out = process.env.TB_BENCH_OUT;

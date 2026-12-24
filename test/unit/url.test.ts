@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseInput, securityOf, isBlockedUrl, isExternalAllowed, internalPageOf, siteKey, displayUrl, NEW_TAB_URL } from '../../src/shared/url.ts';
+import { parseInput, securityOf, isBlockedUrl, viewSourceTarget, viewSourceUrl, isExternalAllowed, internalPageOf, siteKey, displayUrl, NEW_TAB_URL } from '../../src/shared/url.ts';
 
 const p = (s: string) => parseInput(s, 'duckduckgo');
 
@@ -46,11 +46,29 @@ test('everything else is a search', () => {
 });
 
 test('dangerous schemes are blocked', () => {
-  for (const u of ['view-source:https://example.com', 'VIEW-SOURCE:example.com', 'chrome://gpu', 'devtools://devtools/x', 'javascript:alert(1)', 'chrome-extension://abc/x', 'about:config']) {
+  for (const u of ['VIEW-SOURCE:example.com', 'view-source:file:///etc/passwd', 'chrome://gpu', 'devtools://devtools/x', 'javascript:alert(1)', 'chrome-extension://abc/x', 'about:config']) {
     assert.equal(p(u)?.kind, 'blocked', u);
   }
+  // Pages can never navigate to view-source:, even for an http page.
   assert.equal(isBlockedUrl('view-source:https://a.com'), true);
   assert.equal(isBlockedUrl('https://a.com'), false);
+});
+
+test('view-source: only for http and https pages, and only when the user starts it', () => {
+  // Typed in the address bar (the user started it): allowed for http and https.
+  assert.deepEqual(p('view-source:https://example.com/a?b=1#c'), { kind: 'view-source', url: 'view-source:https://example.com/a?b=1#c' });
+  assert.deepEqual(p('  VIEW-SOURCE:http://example.com '), { kind: 'view-source', url: 'view-source:http://example.com/' });
+  for (const u of ['view-source:file:///etc/passwd', 'view-source:treebrower://settings/', 'view-source:javascript:alert(1)', 'view-source:view-source:https://a.com',
+    'view-source:data:text/html,<b>x</b>', 'view-source:chrome://gpu', 'view-source:about:blank', 'view-source:', 'view-source:example.com', 'view-source:https://user:pw@a.com/']) {
+    assert.equal(p(u)?.kind, 'blocked', u);
+    assert.equal(viewSourceTarget(u), null, u);
+  }
+  assert.equal(viewSourceUrl('https://example.com/x'), 'view-source:https://example.com/x');
+  assert.equal(viewSourceUrl('http://localhost:3000/'), 'view-source:http://localhost:3000/');
+  for (const u of ['file:///etc/passwd', 'treebrower://newtab/', 'about:blank', 'data:text/html,x', 'javascript:1', 'view-source:https://a.com', '']) {
+    assert.equal(viewSourceUrl(u), null, u);
+  }
+  assert.equal(viewSourceTarget('view-source:https://a.com/p'), 'https://a.com/p');
 });
 
 test('external protocols are flagged for confirmation', () => {

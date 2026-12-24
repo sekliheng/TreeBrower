@@ -4,14 +4,8 @@ import { NEW_TAB_URL } from '../shared/url.ts';
 import { ctx } from './context.ts';
 import { openWindow, type BrowserWindowCtl } from './window.ts';
 
-export type Command =
-  | 'new-tab' | 'new-window' | 'new-private-window' | 'close-tab' | 'close-window' | 'reopen-tab'
-  | 'focus-omnibox' | 'reload' | 'hard-reload' | 'stop' | 'back' | 'forward' | 'home'
-  | 'find' | 'find-next' | 'find-prev' | 'bookmark' | 'toggle-bookmarks-bar' | 'print'
-  | 'history' | 'downloads' | 'bookmarks' | 'settings' | 'about' | 'clear-data' | 'check-updates'
-  | 'zoom-in' | 'zoom-out' | 'zoom-reset' | 'next-tab' | 'prev-tab'
-  | 'tab-1' | 'tab-2' | 'tab-3' | 'tab-4' | 'tab-5' | 'tab-6' | 'tab-7' | 'tab-8' | 'tab-9'
-  | 'toggle-fullscreen' | 'escape' | 'blocked' | 'quit';
+export type { Command } from '../shared/shortcut-keys.ts';
+import type { Command } from '../shared/shortcut-keys.ts';
 
 /** Open an internal page, reusing a tab that already shows it. */
 export function openInternal(win: BrowserWindowCtl, url: string): void {
@@ -55,6 +49,8 @@ export function runCommand(win: BrowserWindowCtl, cmd: Command): boolean {
       ctx.settings.set('showBookmarksBar', !ctx.settings.get('showBookmarksBar'));
       return true;
     case 'print': tab?.wc?.print(); return true;
+    case 'devtools': tab?.toggleDevTools(); return true;
+    case 'view-source': win.openViewSource(tab); return true;
     case 'history': openInternal(win, 'treebrower://history/'); return true;
     case 'downloads': openInternal(win, 'treebrower://downloads/'); return true;
     case 'bookmarks': openInternal(win, 'treebrower://bookmarks/'); return true;

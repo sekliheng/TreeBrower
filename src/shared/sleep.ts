@@ -13,13 +13,15 @@ export interface SleepCandidate {
   downloads: number;
   /** The page holds form input the user has not submitted. */
   unsavedInput: boolean;
+  /** Developer tools are open for the tab. */
+  devTools: boolean;
   /** Last time the tab was the active tab (ms since epoch). */
   lastActive: number;
 }
 
 export type SleepBlocker =
   | 'active' | 'pinned' | 'asleep' | 'no-view' | 'audible' | 'capturing' | 'downloading'
-  | 'unsaved-input';
+  | 'unsaved-input' | 'devtools';
 
 /** Why a tab may not sleep, or null if it may. Ignores time; see `isIdleLongEnough`. */
 export function sleepBlocker(t: SleepCandidate): SleepBlocker | null {
@@ -30,6 +32,7 @@ export function sleepBlocker(t: SleepCandidate): SleepBlocker | null {
   if (t.audible) return 'audible';
   if (t.capturing) return 'capturing';
   if (t.downloads > 0) return 'downloading';
+  if (t.devTools) return 'devtools';
   if (t.unsavedInput) return 'unsaved-input';
   return null;
 }
