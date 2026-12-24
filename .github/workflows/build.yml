@@ -72,7 +72,8 @@ jobs:
 
       - name: Integration tests (Electron)
         timeout-minutes: 20
-        run: npx electron --js-flags=--expose-gc test/electron/run.cjs
+        # The launcher fails the step unless every test reported a result (see launch.cjs).
+        run: node test/electron/launch.cjs
 
       # ---- macOS packaging: ad-hoc signed by default, Developer ID + notarization when secrets exist.
       - name: Package (macOS, ad-hoc signed)

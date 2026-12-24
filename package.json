@@ -15,7 +15,7 @@
     "dev": "npm run build:dev && electron .",
     "test": "npm run typecheck && npm run test:unit && npm run build && npm run test:electron",
     "test:unit": "node --test --experimental-strip-types test/unit/*.test.ts",
-    "test:electron": "electron --js-flags=--expose-gc test/electron/run.cjs",
+    "test:electron": "node test/electron/launch.cjs",
     "filters": "node --experimental-strip-types --no-warnings scripts/build-filters.ts",
     "bench": "node scripts/bench.mjs",
     "dist:mac": "npm run build && electron-builder --mac --arm64 --x64 --publish never",
