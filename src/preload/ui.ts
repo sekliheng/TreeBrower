@@ -11,6 +11,7 @@ const SEND = new Set([
   'bookmark:toggle', 'bookmarkbar:open', 'menu:main', 'page:show', 'zoom:reset',
   'perm:respond', 'bookmark:save', 'bookmark:remove', 'overlay:close',
   'shield:open', 'shield:set', 'shield:settings',
+  'video:open', 'video:choose', 'video:hide-site', 'video:settings',
 ]);
 
 const RECEIVE = new Set([

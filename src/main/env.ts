@@ -20,6 +20,8 @@ export const PRELOAD_UI = join(DIST_DIR, 'preload', 'ui.js');
 export const PRELOAD_PAGE = join(DIST_DIR, 'preload', 'page.js');
 /** Ad blocker's cosmetic-filter preload for web pages (no API exposed to the page). */
 export const PRELOAD_ADBLOCK = join(DIST_DIR, 'preload', 'adblock.js');
+/** Download button on videos (no API exposed to the page). */
+export const PRELOAD_VIDEO = join(DIST_DIR, 'preload', 'video.js');
 export const FILTER_WORKER = join(DIST_DIR, 'main', 'filter-worker.js');
 /** App update code (network, download, verification); loaded only when an update check runs. */
 export const APP_UPDATE_MODULE = join(DIST_DIR, 'main', 'app-update.js');
@@ -27,6 +29,7 @@ export const APP_UPDATE_MODULE = join(DIST_DIR, 'main', 'app-update.js');
 export const DL_ENGINE_MODULE = join(DIST_DIR, 'main', 'download-engine.js');
 /** Utility process for SHA-256 checks of finished downloads. */
 export const DL_WORKER = join(DIST_DIR, 'main', 'download-worker.js');
+export const VIDEO_WORKER = join(DIST_DIR, 'main', 'video-worker.js');
 /** Bundled, prebuilt ad blocker engines. */
 export const FILTERS_DIR = join(DIST_DIR, 'filters');
 

@@ -23,6 +23,8 @@ export interface NavInfo {
   bookmarked: boolean;
   zoomPercent: number;
   shield: ShieldInfo;
+  /** Video download icon for the current page. */
+  video: VideoToolbarInfo;
 }
 
 /**
@@ -106,7 +108,47 @@ export type OverlayPayload =
   | { mode: 'suggestions'; data: SuggestionsPayload }
   | { mode: 'permission'; data: PermissionPrompt }
   | { mode: 'bookmark'; data: BookmarkEditPayload }
-  | { mode: 'shield'; data: ShieldPayload };
+  | { mode: 'shield'; data: ShieldPayload }
+  | { mode: 'video'; data: VideoMenuPayload };
+
+/** One choice in the video download menu. The token names it in main; the menu never sees URLs. */
+export interface VideoMenuItem {
+  token: string;
+  /** "720p", "Audio only" or "Video". */
+  label: string;
+  /** "MP4" or "WebM". */
+  format: string;
+  /** Bytes; 0 if unknown. */
+  size: number;
+  /** The size is worked out from bit rates, not reported by the server. */
+  estimated: boolean;
+  audioOnly: boolean;
+}
+
+/** A video on the page and its choices. */
+export interface VideoMenuGroup {
+  /** "Video 1 · 1280×720"; empty when there is only one video. */
+  name: string;
+  items: VideoMenuItem[];
+  /** Why this video cannot be downloaded, when it cannot. */
+  problem: 'protected' | 'live' | 'unsupported' | 'error' | null;
+}
+
+export interface VideoMenuPayload {
+  state: 'loading' | 'ready' | 'blocked' | 'none';
+  /** The page title the file is named after. */
+  title: string;
+  site: string | null;
+  /** The service whose terms forbid downloading, for state 'blocked'. */
+  service: string | null;
+  groups: VideoMenuGroup[];
+  /** More than one source matched and TreeBrower could not tell which plays. */
+  uncertain: boolean;
+  private: boolean;
+}
+
+/** The toolbar's video icon for the active tab. */
+export type VideoToolbarInfo = { state: 'ready'; count: number } | { state: 'blocked'; service: string } | null;
 
 export interface HistoryRow {
   id: number;
@@ -131,7 +173,7 @@ export type DownloadState = 'queued' | 'progressing' | 'paused' | 'completed' | 
  * Why a download stopped, as far as TreeBrower can tell. Chromium does not report the
  * reason for its own downloads; TreeBrower checks the folder and the free space itself.
  */
-export type DownloadProblem = 'no-space' | 'no-folder' | 'network' | 'expired' | 'server';
+export type DownloadProblem = 'no-space' | 'no-folder' | 'network' | 'expired' | 'server' | 'protected' | 'live' | 'convert';
 
 /** Something the list should say about a download that is not an error. */
 export type DownloadNotice = 'restarted' | 'folder-fallback' | 'changed';
@@ -170,6 +212,8 @@ export interface DownloadRow {
   sha256: string;
   expectedSha256: string;
   shaState: ShaState;
+  /** Video downloads while running: segments on disk of all segments (not stored). */
+  segments?: { done: number; total: number } | null;
 }
 
 export type DownloadAction = 'pause' | 'resume' | 'retry' | 'cancel' | 'open' | 'show' | 'remove' | 'start-now';
@@ -222,6 +266,8 @@ export interface Settings {
   downloadScheduleStop: string;
   /** The downloads page tab shown last. */
   lastDownloadsTab: 'manager' | 'torrents';
+  /** Show a Download button on videos while they play. */
+  showVideoButton: boolean;
 }
 
 export type AdblockMode = 'ads' | 'ads-trackers';

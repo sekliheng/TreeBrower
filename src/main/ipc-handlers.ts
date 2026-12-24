@@ -89,7 +89,7 @@ export function notifyDownloadsChanged(): void {
 export function registerIpcHandlers(): void {
   // ------------------------------------------------------------ browser UI
   onMessage('ui:ready', ['ui'], none, (_i, c) => winOf(c)?.uiDidRender());
-  onMessage('ui:anchors', ['ui'], v.obj({ omnibox: rect, site: rect, star: rect, shield: rect }), (a, c) => winOf(c)?.setAnchors(a));
+  onMessage('ui:anchors', ['ui'], v.obj({ omnibox: rect, site: rect, star: rect, shield: rect, video: rect }), (a, c) => winOf(c)?.setAnchors(a));
   onMessage('ui:focus-content', ['ui'], none, (_i, c) => winOf(c)?.active?.wc?.focus());
 
   onMessage('tab:new', ['ui'], none, (_i, c) => winOf(c)?.newTab());
@@ -178,7 +178,20 @@ export function registerIpcHandlers(): void {
     if (!w) return;
     w.overlay.hide('bookmark');
     w.overlay.hide('shield');
+    if (w.overlay.mode === 'video') w.closeVideoMenu();
     w.active?.wc?.focus();
+  });
+
+  // ------------------------------------------------------------ video downloads
+  // The menu sends only a token main gave it; addresses and plans stay in main.
+  onMessage('video:open', ['ui'], none, (_i, c) => winOf(c)?.toggleVideoMenu());
+  onMessage('video:choose', ['overlay'], v.obj({ token: v.str(16, 2) }), ({ token }, c) => winOf(c)?.chooseVideo(token));
+  onMessage('video:hide-site', ['overlay'], none, (_i, c) => winOf(c)?.hideVideoButtonOnSite());
+  onMessage('video:settings', ['overlay'], none, (_i, c) => {
+    const w = winOf(c);
+    if (!w) return;
+    w.closeVideoMenu();
+    openInternal(w, 'treebrower://settings/#downloads');
   });
 
   // ------------------------------------------------------------ ad blocker shield
@@ -314,6 +327,11 @@ export function registerIpcHandlers(): void {
     const r = w ? await dialog.showOpenDialog(w.win, opts) : await dialog.showOpenDialog(opts);
     if (!r.canceled && r.filePaths[0]) ctx.settings.set('downloadDir', r.filePaths[0]);
     return ctx.settings.all;
+  });
+  onInvoke('video:hidden', ['settings'], none, () => ctx.videos.hiddenSites());
+  onInvoke('video:unhide', ['settings'], v.obj({ site: v.str(2048, 1) }), ({ site }) => {
+    ctx.videos.unhideSite(site);
+    return ctx.videos.hiddenSites();
   });
   onInvoke('adblock:get', ['settings'], none, () => adblockInfo());
   onInvoke('adblock:allow', ['settings'], v.obj({ site: v.str(2048, 1), allowed: v.bool() }), ({ site, allowed }) => {

@@ -12,6 +12,9 @@ const PROBLEM_TEXT: Record<DownloadProblem, string> = {
   network: 'Failed – network or server problem',
   expired: 'Failed – the download link has expired. Start the download again from its page.',
   server: 'Failed – the server stopped sending the file',
+  protected: 'Failed – this video is protected and cannot be downloaded',
+  live: 'Failed – this is a live stream; it can be downloaded once it has ended',
+  convert: 'Failed – the video could not be joined into one file',
 };
 
 const CATEGORIES: { id: DownloadCategory | 'all'; label: string }[] = [
@@ -246,6 +249,11 @@ function button(name: IconName, label: string, a: string, id: number): HTMLButto
 let schedule: DownloadsInfo['schedule'] = { enabled: false, start: '', stop: '' };
 
 function progressLine(d: Row): string {
+  if (d.segments && d.segments.total > 0) {
+    // Video: the size is an estimate until the end; progress counts the pieces.
+    const pct = Math.floor((d.segments.done / d.segments.total) * 100);
+    return `${formatBytes(d.received)} of about ${formatBytes(d.total)} (${pct}%)`;
+  }
   const pct = d.total > 0 ? Math.floor((d.received / d.total) * 100) : null;
   return `${formatBytes(d.received)}${d.total > 0 ? ` of ${formatBytes(d.total)} (${pct}%)` : ''}`;
 }
@@ -285,7 +293,8 @@ function rowEl(d: Row): HTMLElement {
       const bar = el('progress');
       bar.max = 1;
       bar.setAttribute('aria-label', `${d.filename} progress`);
-      if (d.total > 0) bar.value = d.received / d.total;
+      if (d.segments && d.segments.total > 0) bar.value = d.segments.done / d.segments.total;
+      else if (d.total > 0) bar.value = d.received / d.total;
       else if (d.state === 'progressing') bar.removeAttribute('value');
       else bar.value = 0;
       info.append(name, bar, meta);

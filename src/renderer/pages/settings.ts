@@ -171,12 +171,41 @@ function render(d: SettingsData): void {
   stop.addEventListener('change', () => stop.value && void save('downloadScheduleStop', stop.value, dlStatus));
   sched.append(schedLab, start, el('span', '', 'to'), stop);
 
+  // Download button on videos, and the sites where it is hidden.
+  const vidLabel = el('label', 'check');
+  const vidCheck = el('input');
+  vidCheck.type = 'checkbox';
+  vidCheck.checked = s.showVideoButton;
+  vidCheck.addEventListener('change', () => void save('showVideoButton', vidCheck.checked, dlStatus));
+  vidLabel.append(vidCheck, document.createTextNode('Show'));
+  const hiddenBox = el('div', 'allowed');
+  const renderHidden = (sites: string[]): void => {
+    if (sites.length === 0) {
+      hiddenBox.replaceChildren(el('p', 'muted', 'None. Choose "Hide button on this site" in a video\'s download menu to add one.'));
+      return;
+    }
+    const ul = el('ul', 'allowed-list');
+    ul.setAttribute('aria-label', 'Sites where the video download button is hidden');
+    for (const site of sites) {
+      const li = el('li');
+      const remove = el('button', 'btn', 'Show again');
+      remove.setAttribute('aria-label', `Show the video download button on ${site} again`);
+      remove.addEventListener('click', async () => renderHidden(await tb.invoke<string[]>('video:unhide', { site })));
+      li.append(el('span', 'site', site), remove);
+      ul.append(li);
+    }
+    hiddenBox.replaceChildren(ul);
+  };
+  void tb.invoke<string[]>('video:hidden').then(renderHidden);
+
   dl.id = 'downloads';
   dl.append(
     setting('Download folder', null, pathBox),
     setting('Downloads at the same time', 'Others wait in the queue.', maxActive),
     setting('Speed limit', 'For all downloads together. Each download can also have its own limit.', limit),
     setting('Schedule', 'Queued downloads run only in this time window, while TreeBrower is open. "Start now" skips it.', sched),
+    setting('Download button on videos', 'Shown on videos that can be downloaded. Never on protected (DRM) or live videos, or on services whose terms forbid downloads.', vidLabel),
+    setting('Video button hidden on', null, hiddenBox),
     dlStatus,
   );
 

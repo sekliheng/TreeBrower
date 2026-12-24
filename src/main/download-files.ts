@@ -7,6 +7,8 @@ import type { DownloadProblem } from '../shared/types.ts';
 export const PARTIAL_SUFFIX = '.tbpartial';
 /** Suffix of a multi-part download's file until it is complete. */
 export const TEMP_SUFFIX = '.tbdownload';
+/** Folder of a video download's segments until the video is joined. */
+export const VIDEO_TEMP_SUFFIX = '.tbvideo';
 
 /** Characters that are unsafe in file names on Windows or macOS. */
 export function safeFilename(name: string): string {
@@ -24,7 +26,7 @@ export function safeFilename(name: string): string {
 export function uniquePath(dir: string, filename: string, taken: ReadonlySet<string>, exists: (p: string) => boolean = existsSync): string {
   const ext = extname(filename);
   const stem = filename.slice(0, filename.length - ext.length);
-  const used = (p: string) => exists(p) || exists(p + PARTIAL_SUFFIX) || exists(p + TEMP_SUFFIX) || taken.has(p);
+  const used = (p: string) => exists(p) || exists(p + PARTIAL_SUFFIX) || exists(p + TEMP_SUFFIX) || exists(p + VIDEO_TEMP_SUFFIX) || taken.has(p);
   let candidate = join(dir, filename);
   for (let i = 1; used(candidate); i++) candidate = join(dir, `${stem} (${i})${ext}`);
   return candidate;

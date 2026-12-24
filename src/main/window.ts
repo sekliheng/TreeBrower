@@ -17,7 +17,9 @@ import {
   NEW_TAB_URL, displayUrl, getScheme, internalPageOf, isBlockedUrl, parseInput, searchUrl, viewSourceUrl,
 } from '../shared/url.ts';
 import type { SavedTab, SavedWindow } from '../shared/session.ts';
-import type { Suggestion, UiState } from '../shared/types.ts';
+import type { Suggestion, UiState, VideoMenuPayload } from '../shared/types.ts';
+import { VideoService } from './video/service.ts';
+import { siteOfUrl } from '../shared/site.ts';
 
 const MAX_CLOSED_TABS = 25;
 
@@ -39,6 +41,7 @@ export interface Anchors {
   site: Rect;
   star: Rect;
   shield: Rect;
+  video: Rect;
 }
 
 /** Shield count updates reach the toolbar at most 4 times a second. */
@@ -519,6 +522,7 @@ export class BrowserWindowCtl {
           contextIsolation: true,
           nodeIntegration: false,
           webSecurity: true,
+          nodeIntegrationInSubFrames: true, // preloads in iframes too, as in web tabs
           devTools: true, // popups are websites: Inspect works there as in any web tab
           backgroundThrottling: true,
           safeDialogs: true,
@@ -601,6 +605,7 @@ export class BrowserWindowCtl {
         bookmarked: !!url && bookmarks.some((b) => b.url === url),
         zoomPercent: Math.round((t?.zoomFactor ?? 1) * 100),
         shield: ctx.adblock.shieldFor(t),
+        video: ctx.videos.toolbarInfo(t),
       },
       showBookmarksBar: ctx.settings.get('showBookmarksBar'),
       bookmarksBar: ctx.settings.get('showBookmarksBar')
@@ -691,6 +696,98 @@ export class BrowserWindowCtl {
     const a = this.anchors?.site ?? { x: 120, y: LAYOUT.tabStrip + 4, width: 24, height: 32 };
     const bounds = { x: Math.max(4, a.x - 8), y: a.y + a.height, width: 360, height: 156 };
     this.overlay.show({ mode: 'permission', data: prompt }, bounds);
+  }
+
+  // ---------------------------------------------------------------- video downloads
+
+  /** Which menu is open: its tab and element, and a counter so a slow answer cannot replace a newer menu. */
+  private videoMenu: { tab: Tab; element: string | null; seq: number } | null = null;
+  private videoMenuSeq = 0;
+
+  /** A tab's videos changed; the toolbar shows the active tab's. */
+  videoChanged(tab: Tab): void {
+    if (tab === this.active) this.scheduleState();
+    if (this.videoMenu?.tab === tab && this.overlay.mode === 'video' && !tab.wc) this.closeVideoMenu();
+  }
+
+  private videoMenuBounds(data: VideoMenuPayload, at: { x: number; y: number } | null): Rect {
+    const { width, height } = this.win.getContentBounds();
+    const w = 340;
+    let h = 112;
+    if (data.state === 'loading') h = 132;
+    else if (data.state === 'ready') {
+      // Card border and padding, heading, title, actions; then the rows.
+      h = 140 + (data.uncertain ? 40 : 0);
+      for (const g of data.groups) h += (g.name ? 26 : 0) + (g.problem ? 44 : g.items.length * 40) + 2;
+    } else h = 170;
+    h = Math.min(h, height - 12);
+    if (at) {
+      const x = Math.min(width - w - 4, Math.max(4, at.x - 24));
+      let y = at.y + 10;
+      if (y + h > height - 4) y = Math.max(4, at.y - h - 10);
+      return { x, y, width: w, height: h };
+    }
+    const a = this.htmlFullscreenTab ? null : this.anchors?.video;
+    if (a && a.width > 0) return { x: Math.min(width - w - 4, Math.max(4, a.x + a.width - w + 8)), y: a.y + a.height, width: w, height: h };
+    return { x: width - w - 12, y: (this.htmlFullscreenTab ? 0 : this.uiHeight()) + 8, width: w, height: h };
+  }
+
+  /**
+   * Opens the video menu for one element (the in-page button or the context menu) or for
+   * every video on the page (the toolbar icon). It shows at once while the playlists are read.
+   */
+  showVideoMenu(tab: Tab, o: { element: string | null; atCursor: boolean }): void {
+    if (this.isClosed || tab !== this.active) return;
+    this.hideSuggestions();
+    const seq = ++this.videoMenuSeq;
+    this.videoMenu = { tab, element: o.element, seq };
+    const at = o.atCursor ? VideoService.cursorIn(this.win) : null;
+    const loading: VideoMenuPayload = {
+      state: 'loading', title: tab.title, site: null, service: null, groups: [], uncertain: false, private: this.isPrivate,
+    };
+    this.overlay.show({ mode: 'video', data: loading }, this.videoMenuBounds(loading, at), true);
+    void ctx.videos.menu(tab, o.element).then((data) => {
+      if (this.videoMenu?.seq !== seq || this.overlay.mode !== 'video' || this.isClosed) return;
+      this.overlay.show({ mode: 'video', data }, this.videoMenuBounds(data, at), true);
+    });
+  }
+
+  toggleVideoMenu(): void {
+    if (this.overlay.mode === 'video') {
+      this.closeVideoMenu();
+      return;
+    }
+    if (this.overlay.justClosed('video')) return;
+    const t = this.active;
+    if (!t || !ctx.videos.toolbarInfo(t)) return;
+    this.showVideoMenu(t, { element: null, atCursor: false });
+  }
+
+  closeVideoMenu(): void {
+    this.videoMenu = null;
+    this.overlay.hide('video');
+  }
+
+  /** A choice in the video menu: starts the download in this window's tab. */
+  chooseVideo(token: string): void {
+    const m = this.videoMenu;
+    if (!m || this.overlay.mode !== 'video') return;
+    const started = ctx.videos.choose(m.tab, token);
+    this.closeVideoMenu();
+    if (started) {
+      this.scheduleState();
+      m.tab.wc?.focus();
+    }
+  }
+
+  hideVideoButtonOnSite(): void {
+    const m = this.videoMenu;
+    const site = m ? siteOfUrl(m.tab.url) : null;
+    this.closeVideoMenu();
+    if (!m || !site) return;
+    ctx.videos.hideOnSite(site, this.isPrivate);
+    // The button already drawn goes away with the page's next load; reload is not forced.
+    m.tab.wc?.focus();
   }
 
   // ---------------------------------------------------------------- ad blocker shield
@@ -874,6 +971,17 @@ export class BrowserWindowCtl {
       items.push({ label: 'Copy Image', click: () => wc.copyImageAt(p.x, p.y) });
       if (/^https?:/i.test(p.srcURL)) items.push({ label: 'Open Image in New Tab', click: () => this.openInNewTab(p.srcURL, false) });
       sep();
+    }
+    if (p.mediaType === 'video' && tab.kind === 'web') {
+      const info = ctx.videos.toolbarInfo(tab);
+      if (info?.state === 'ready') {
+        const element = ctx.videos.elementBySrc(tab, p.srcURL);
+        items.push({ label: 'Download Video…', click: () => this.showVideoMenu(tab, { element, atCursor: true }) });
+        sep();
+      } else if (info?.state === 'blocked') {
+        items.push({ label: `${info.service} doesn't allow video downloads`, enabled: false });
+        sep();
+      }
     }
     if (p.isEditable) {
       items.push({ label: 'Undo', role: 'undo', enabled: p.editFlags.canUndo });

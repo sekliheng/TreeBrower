@@ -1,0 +1,5 @@
+# Generated sample media (test/fixtures/video/make.cjs): binary, including the .ts segments.
+test/fixtures/video/**/*.ts binary
+test/fixtures/video/**/*.m4s binary
+test/fixtures/video/*.mp4 binary
+test/fixtures/video/*.webm binary

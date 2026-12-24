@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT4S" minBufferTime="PT2S" profiles="urn:mpeg:dash:profile:isoff-live:2011">
+  <Period id="1" start="PT0S">
+    <AdaptationSet mimeType="video/mp4" contentType="video" segmentAlignment="true">
+      <Representation id="v360" bandwidth="420000" codecs="avc1.42c01e" width="640" height="360">
+        <SegmentTemplate timescale="48000" startNumber="1" initialization="../hls-cmaf/v360/init-1.m4s" media="../hls-cmaf/v360/segment-1-$Number$.m4s">
+          <SegmentTimeline>
+            <S d="48000"/>
+            <S d="48000"/>
+            <S d="48000"/>
+            <S d="48000"/>
+          </SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+      <Representation id="v180" bandwidth="170000" codecs="avc1.42c00d" width="320" height="180">
+        <SegmentTemplate timescale="48000" startNumber="1" initialization="../hls-cmaf/v180/init-1.m4s" media="../hls-cmaf/v180/segment-1-$Number$.m4s">
+          <SegmentTimeline>
+            <S d="48000"/>
+            <S d="48000"/>
+            <S d="48000"/>
+            <S d="48000"/>
+          </SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet mimeType="audio/mp4" contentType="audio" lang="en">
+      <Representation id="aud" bandwidth="100000" codecs="mp4a.40.2" audioSamplingRate="48000">
+        <SegmentTemplate timescale="48000" startNumber="1" initialization="../hls-cmaf/audio/init-1.m4s" media="../hls-cmaf/audio/segment-1-$Number$.m4s">
+          <SegmentTimeline>
+            <S d="47104"/>
+            <S d="47104"/>
+            <S d="47104"/>
+            <S d="47104"/>
+            <S d="7168"/>
+          </SegmentTimeline>
+        </SegmentTemplate>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>

@@ -32,6 +32,8 @@ const PATHS: Record<string, string> = {
   up: '<path d="m3.5 10 4.5-4.5 4.5 4.5"/>',
   down: '<path d="m3.5 6 4.5 4.5L12.5 6"/>',
   shield: '<path d="M8 1.8 13 3.6v4.1c0 3.1-2.1 5.4-5 6.5-2.9-1.1-5-3.4-5-6.5V3.6z"/>',
+  video: '<rect x="1.8" y="3.5" width="9" height="9" rx="1.5"/><path d="m10.8 7 3.4-2v6l-3.4-2"/><path d="M6.3 5.8v4.4M4.6 8.6l1.7 1.6 1.7-1.6"/>',
+  'video-off': '<rect x="1.8" y="3.5" width="9" height="9" rx="1.5"/><path d="m10.8 7 3.4-2v6l-3.4-2"/><path d="m2 2 12 12"/>',
   'shield-off': '<path d="M8 1.8 13 3.6v4.1c0 3.1-2.1 5.4-5 6.5-2.9-1.1-5-3.4-5-6.5V3.6z"/><path d="m2 2 12 12"/>',
 };
 

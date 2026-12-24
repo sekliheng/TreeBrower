@@ -1,5 +1,5 @@
 // A small transparent WebContentsView drawn above the page, for address-bar suggestions,
-// permission prompts and the bookmark editor (HTML in the UI view cannot draw over tabs).
+// permission prompts, the bookmark editor, the ad blocker panel and the video menu (HTML in the UI view cannot draw over tabs).
 // Created when first needed and destroyed after a minute unused, to keep memory low.
 import { WebContentsView } from 'electron';
 import { ctx } from './context.ts';
@@ -70,7 +70,7 @@ export class Overlay {
     wc.on('blur', () => {
       // The bookmark editor and shield panel close when focus leaves them; prompts stay
       // until answered.
-      if (this.mode === 'bookmark' || this.mode === 'shield') {
+      if (this.mode === 'bookmark' || this.mode === 'shield' || this.mode === 'video') {
         this.blurClosed = { mode: this.mode, at: Date.now() };
         this.hide(this.mode);
       }

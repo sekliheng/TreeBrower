@@ -6,10 +6,12 @@
 //    through a screen reader), so popups they open are allowed. Pages cannot fake these
 //    events (isTrusted) and cannot reach this script.
 // Main answers only a web tab's own main frame and checks every message.
+// Website preloads also run in iframes (for the video button), so all of this is limited
+// to the top frame.
 import { ipcRenderer } from 'electron';
-import '@ghostery/adblocker-electron-preload';
 
 if (window === window.top) {
+  require('@ghostery/adblocker-electron-preload');
   let last = 0;
   const activated = (e: Event) => {
     if (!e.isTrusted) return;

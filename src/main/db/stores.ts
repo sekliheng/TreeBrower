@@ -279,6 +279,24 @@ export class SiteSettingsStore {
       .map((r) => r.origin);
   }
 
+  /** Sites where the person chose to hide the video download button. */
+  videoHidden(): string[] {
+    return this.db
+      .all<{ origin: string }>("SELECT origin FROM site_settings WHERE key = 'video:hide' ORDER BY origin")
+      .map((r) => r.origin);
+  }
+
+  setVideoHidden(site: string, hidden: boolean): void {
+    if (hidden) {
+      this.db.run(
+        "INSERT INTO site_settings (origin, key, value, updated) VALUES (?, 'video:hide', '1', ?) ON CONFLICT(origin, key) DO UPDATE SET updated = excluded.updated",
+        site, Date.now(),
+      );
+    } else {
+      this.db.run("DELETE FROM site_settings WHERE origin = ? AND key = 'video:hide'", site);
+    }
+  }
+
   setAdblockAllowed(site: string, allowed: boolean): void {
     if (allowed) {
       this.db.run(
@@ -358,7 +376,7 @@ type StoredDownload = Omit<DownloadRow, 'canResume' | 'speed' | 'problem' | 'not
   problem: string; notice: string; engine: string; kind: string; shaState: string;
 };
 
-const PROBLEMS = new Set<string>(['no-space', 'no-folder', 'network', 'expired', 'server']);
+const PROBLEMS = new Set<string>(['no-space', 'no-folder', 'network', 'expired', 'server', 'protected', 'live', 'convert']);
 const NOTICES = new Set<string>(['restarted', 'folder-fallback', 'changed']);
 const ENGINES = new Set<string>(['chromium', 'parts', 'video']);
 const SHA_STATES = new Set<string>(['none', 'ok', 'mismatch', 'error']);

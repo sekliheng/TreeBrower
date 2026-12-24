@@ -1,6 +1,7 @@
-// Overlay popups: address-bar suggestions, permission prompts and the bookmark editor.
+// Overlay popups: address-bar suggestions, permission prompts, the bookmark editor, the ad
+// blocker panel and the video download menu.
 import { icon, type IconName } from '../shared/icons.ts';
-import type { BookmarkEditPayload, OverlayPayload, PermissionPrompt, ShieldPayload, SuggestionsPayload } from '../../shared/types.ts';
+import type { BookmarkEditPayload, OverlayPayload, PermissionPrompt, ShieldPayload, SuggestionsPayload, VideoMenuItem, VideoMenuPayload } from '../../shared/types.ts';
 
 interface TbApi {
   send(channel: string, payload?: unknown): void;
@@ -147,12 +148,95 @@ function renderShield(p: ShieldPayload): void {
     : 'Applies to all pages of this site. Changing it reloads the page.';
 }
 
+// The video download menu. Choices are buttons in one list: arrow keys move between them,
+// Enter picks, Escape closes. Only tokens go back to main.
+const PROBLEM: Record<string, string> = {
+  protected: 'This video is protected (encrypted), so it cannot be downloaded.',
+  live: 'This is a live stream that is still running. It can be downloaded once it has ended, if the site keeps it.',
+  unsupported: 'TreeBrower cannot download this kind of video.',
+  error: 'The video details could not be read. Try again in a moment.',
+};
+
+function sizeText(i: VideoMenuItem): string {
+  if (!i.size) return '';
+  const b = i.size;
+  const n = b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`;
+  return i.estimated ? `about ${n}` : n;
+}
+
+function renderVideo(p: VideoMenuPayload): void {
+  const root = el('div', 'panel video-panel');
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-label', 'Download video');
+  const h = el('h2');
+  h.append(icon(p.state === 'blocked' ? 'video-off' : 'video'), el('span', '', 'Download video'));
+  root.append(h);
+  const buttons: HTMLButtonElement[] = [];
+  if (p.state === 'loading') {
+    const msg = el('p', 'muted', 'Checking the video…');
+    msg.setAttribute('role', 'status');
+    root.append(msg);
+  } else if (p.state === 'blocked') {
+    root.append(el('p', '', `${p.service ?? 'This site'} doesn't allow video downloads.`));
+    root.append(el('p', 'muted', 'TreeBrower does not download videos from services whose terms forbid it.'));
+  } else if (p.state === 'none' || p.groups.length === 0) {
+    root.append(el('p', '', 'No downloadable video was found on this page.'));
+  } else {
+    root.append(el('p', 'video-title', p.title));
+    if (p.uncertain) root.append(el('p', 'muted', 'TreeBrower found more than one video and cannot tell which one is playing. Pick one:'));
+    const list = el('div', 'video-list');
+    list.setAttribute('role', 'group');
+    list.setAttribute('aria-label', 'Qualities');
+    for (const g of p.groups) {
+      if (g.name) list.append(el('div', 'video-group', g.name));
+      if (g.problem) {
+        const row = el('p', 'video-problem');
+        row.append(icon('warning'), el('span', '', PROBLEM[g.problem] ?? PROBLEM.unsupported!));
+        list.append(row);
+        continue;
+      }
+      for (const i of g.items) {
+        const b = el('button', 'video-item');
+        b.type = 'button';
+        b.append(el('span', 'q', i.label), el('span', 'f', i.format), el('span', 's', sizeText(i)));
+        const size = sizeText(i);
+        b.setAttribute('aria-label', `${g.name ? `${g.name}, ` : ''}${i.label}, ${i.format}${size ? `, ${size}` : ''}`);
+        b.addEventListener('click', () => tb.send('video:choose', { token: i.token }));
+        buttons.push(b);
+        list.append(b);
+      }
+    }
+    root.append(list);
+  }
+  const actions = el('div', 'actions');
+  if (p.state !== 'blocked' && p.state !== 'loading') {
+    const hide = el('button', 'btn link left', 'Hide button on this site');
+    hide.addEventListener('click', () => tb.send('video:hide-site'));
+    actions.append(hide);
+  }
+  const close = el('button', 'btn', 'Close');
+  close.addEventListener('click', () => tb.send('overlay:close'));
+  actions.append(close);
+  root.append(actions);
+  root.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); tb.send('overlay:close'); return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (i < 0 || buttons.length === 0) return;
+    e.preventDefault();
+    buttons[(i + (e.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]!.focus();
+  });
+  card.replaceChildren(root);
+  requestAnimationFrame(() => (buttons[0] ?? close).focus());
+}
+
 tb.on('overlay:show', (data) => {
   const p = data as OverlayPayload;
   if (p.mode !== 'shield') shieldUi = null;
   if (p.mode === 'suggestions') renderSuggestions(p.data);
   else if (p.mode === 'permission') renderPermission(p.data);
   else if (p.mode === 'shield') renderShield(p.data);
+  else if (p.mode === 'video') renderVideo(p.data);
   else renderBookmark(p.data);
   card.hidden = false;
 });

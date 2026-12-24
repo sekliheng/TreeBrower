@@ -3,7 +3,7 @@
 import { icon } from '../shared/icons.ts';
 import { formatMemoryKB, formatSpeed } from '../../shared/format.ts';
 import { tabTooltip, type TabMemory } from '../../shared/tab-memory.ts';
-import type { ShieldInfo, SuggestionsPayload, TabInfo, UiState } from '../../shared/types.ts';
+import type { ShieldInfo, SuggestionsPayload, TabInfo, UiState, VideoToolbarInfo } from '../../shared/types.ts';
 
 interface TbApi {
   send(channel: string, payload?: unknown): void;
@@ -23,6 +23,7 @@ const reloadBtn = $<HTMLButtonElement>('reload');
 const loadbar = $('loadbar');
 const dlBtn = $<HTMLButtonElement>('downloads');
 const shieldBtn = $<HTMLButtonElement>('shield');
+const videoBtn = $<HTMLButtonElement>('video');
 const menuBtn = $<HTMLButtonElement>('menu');
 const updateBadge = $('update-badge');
 const shieldCount = shieldBtn.querySelector('.count') as HTMLElement;
@@ -329,6 +330,7 @@ function renderToolbar(s: UiState): void {
   zoomBtn.title = `Zoom ${n.zoomPercent}%. Click to reset.`;
 
   renderShield(n.shield);
+  renderVideo(n.video);
 
   const d = s.downloads;
   dlBtn.classList.toggle('active', d.active > 0);
@@ -353,6 +355,25 @@ function renderToolbar(s: UiState): void {
   menuBtn.setAttribute('aria-label', menuLabel);
   menuBtn.title = menuLabel;
 }
+
+// ------------------------------------------------------------------ video downloads
+
+function renderVideo(info: VideoToolbarInfo): void {
+  videoBtn.hidden = !info;
+  if (!info) return;
+  if (videoBtn.dataset.state !== info.state) {
+    videoBtn.dataset.state = info.state;
+    videoBtn.className = `icon-btn video ${info.state}`;
+    videoBtn.replaceChildren(icon(info.state === 'ready' ? 'video' : 'video-off'));
+  }
+  const label = info.state === 'ready'
+    ? (info.count > 1 ? `Download a video from this page (${info.count} videos)` : 'Download video from this page')
+    : `${info.service} doesn't allow video downloads`;
+  videoBtn.title = label;
+  videoBtn.setAttribute('aria-label', label);
+}
+
+videoBtn.addEventListener('click', () => tb.send('video:open'));
 
 // ------------------------------------------------------------------ ad blocker shield
 
@@ -666,7 +687,7 @@ function queueAnchors(): void {
       const b = el.getBoundingClientRect();
       return { x: b.left, y: b.top, width: b.width, height: b.height };
     };
-    const a = { omnibox: r($('omnibox')), site: r(site), star: r(star), shield: r(shieldBtn) };
+    const a = { omnibox: r($('omnibox')), site: r(site), star: r(star), shield: r(shieldBtn), video: r(videoBtn) };
     const key = JSON.stringify(a);
     if (key !== lastAnchors) {
       lastAnchors = key;

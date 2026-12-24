@@ -186,7 +186,9 @@ export class Tab {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      nodeIntegrationInSubFrames: false,
+      // Not Node (the sandbox has none): this makes website preloads also run in iframes,
+      // so the video button works on embedded players. Each preload limits itself.
+      nodeIntegrationInSubFrames: kind === 'web',
       nodeIntegrationInWorker: false,
       webSecurity: true,
       allowRunningInsecureContent: false,
@@ -235,6 +237,7 @@ export class Tab {
     const view = this.view;
     if (!view) return;
     this.destroyingView = true;
+    ctx.videos.forget(this, view.webContents.id);
     for (const c of this.cleanups.splice(0)) c();
     this.win.detachView(view);
     const wc = view.webContents;
@@ -288,6 +291,7 @@ export class Tab {
       // A new page: the ad blocker decides by its address, and the shield count restarts.
       this.adTopUrl = e.url;
       ctx.adblock.resetCount(this);
+      ctx.videos.forget(this);
     });
 
     if (kind === 'web') {

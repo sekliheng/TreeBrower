@@ -12,6 +12,7 @@ import type { AdBlocker } from './adblock/adblock.ts';
 import type { FilterUpdater } from './adblock/updater.ts';
 import type { UpdateController } from './update/controller.ts';
 import type { TabMemoryMonitor } from './tab-memory.ts';
+import type { VideoService } from './video/service.ts';
 
 export interface AppContext {
   db: Database;
@@ -29,6 +30,7 @@ export interface AppContext {
   filterUpdater: FilterUpdater;
   updates: UpdateController;
   tabMemory: TabMemoryMonitor;
+  videos: VideoService;
   quitting: boolean;
 }
 

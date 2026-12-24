@@ -36,6 +36,7 @@
   "dependencies": {
     "@ghostery/adblocker": "2.20.3",
     "@ghostery/adblocker-electron-preload": "2.20.3",
+    "mediabunny": "1.66.8",
     "tldts-experimental": "7.6.10"
   }
 }

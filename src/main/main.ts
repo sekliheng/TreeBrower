@@ -25,6 +25,7 @@ import { AdBlocker } from './adblock/adblock.ts';
 import { FilterUpdater } from './adblock/updater.ts';
 import { addRequestHandlers } from './web-request.ts';
 import { runCommand } from './commands.ts';
+import { VideoService } from './video/service.ts';
 import { TabMemoryMonitor } from './tab-memory.ts';
 import { sendToRole } from './ipc.ts';
 import { UpdateController } from './update/controller.ts';
@@ -113,6 +114,8 @@ function configureWebSession(ses: Session, isPrivate: boolean): void {
   // The one shared ad blocker engine; website sessions only, never the UI session.
   addRequestHandlers(ses, ctx.adblock.handlersFor(isPrivate));
   ctx.adblock.installPreload(ses);
+  // Notices videos and playlists in responses (never reads them) and adds the button preload.
+  addRequestHandlers(ses, ctx.videos.install(ses));
 }
 
 function adblockChanged(): void {
@@ -138,6 +141,7 @@ function onLastPrivateWindowClosed(): void {
   ctx.permissions.clearPrivate();
   ctx.downloads.clearPrivate();
   ctx.adblock.clearPrivate();
+  ctx.videos.clearPrivate();
   if (ses) {
     void ses.clearData().catch(() => {});
     void ses.clearCache().catch(() => {});
@@ -170,6 +174,7 @@ async function onReady(): Promise<void> {
     downloadScheduleStart: '02:00',
     downloadScheduleStop: '07:00',
     lastDownloadsTab: 'manager',
+    showVideoButton: true,
   });
   nativeTheme.themeSource = settings.get('theme');
 
@@ -214,6 +219,8 @@ async function onReady(): Promise<void> {
     },
   });
   ctx.adblock.registerIpc();
+  ctx.videos = new VideoService((tab) => tab.win.videoChanged(tab));
+  ctx.videos.registerIpc();
   ctx.downloads.askQuit = askQuitDuringDownloads;
   ctx.tabMemory = new TabMemoryMonitor({
     enabled: () => settings.get('showTabMemory'),
@@ -259,6 +266,7 @@ async function onReady(): Promise<void> {
     if (key === 'adblockEnabled') ctx.adblock.setEnabled(all.adblockEnabled);
     if (key === 'adblockMode') ctx.adblock.setMode(all.adblockMode);
     if (key === 'showTabMemory') ctx.tabMemory.settingChanged();
+    if (key === 'showVideoButton') for (const w of BrowserWindowCtl.all.values()) w.scheduleState();
     if (key.startsWith('download') && key !== 'downloadDir') ctx.downloads.settingsChanged();
     if (key === 'showBookmarksBar') {
       for (const w of BrowserWindowCtl.all.values()) {

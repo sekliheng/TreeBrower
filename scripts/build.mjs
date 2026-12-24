@@ -109,6 +109,8 @@ async function main() {
         // Loaded on demand by the download manager (src/main/downloads.ts).
         'download-engine': join(src, 'main/dl/engine.ts'),
         'download-worker': join(src, 'main/dl/worker.ts'),
+        // Joins video tracks (Mediabunny); started only while a video download is joined.
+        'video-worker': join(src, 'main/dl/remux-worker.ts'),
       },
       outdir: join(out, 'main'),
       platform: 'node',
@@ -127,7 +129,7 @@ async function main() {
     // Sandboxed preloads can only require 'electron', so the ad blocker's is fully bundled.
     build({
       ...common,
-      entryPoints: { adblock: join(src, 'preload/adblock.ts') },
+      entryPoints: { adblock: join(src, 'preload/adblock.ts'), video: join(src, 'preload/video.ts') },
       outdir: join(out, 'preload'),
       platform: 'browser',
       format: 'cjs',

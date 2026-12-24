@@ -8,6 +8,11 @@ type Maybe<T> = T | Promise<T>;
 export interface RequestHandlers {
   beforeRequest?: (d: Electron.OnBeforeRequestListenerDetails) => Maybe<Electron.CallbackResponse>;
   headersReceived?: (d: Electron.OnHeadersReceivedListenerDetails) => Maybe<Electron.HeadersReceivedResponse>;
+  /**
+   * Sees every response, before the handlers that may change it, and never changes it.
+   * Must be quick and synchronous.
+   */
+  observeHeaders?: (d: Electron.OnHeadersReceivedListenerDetails) => void;
 }
 
 const WEB_URLS = ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'];
@@ -65,7 +70,17 @@ export function addRequestHandlers(ses: Session, handlers: RequestHandlers): voi
     pipelines.set(ses, list);
     const l = list;
     ses.webRequest.onBeforeRequest({ urls: WEB_URLS }, (d, cb) => run(l, (h) => h.beforeRequest, d, cb));
-    ses.webRequest.onHeadersReceived({ urls: WEB_URLS }, (d, cb) => run(l, (h) => h.headersReceived, d, cb));
+    ses.webRequest.onHeadersReceived({ urls: WEB_URLS }, (d, cb) => {
+      for (const h of l) {
+        if (!h.observeHeaders) continue;
+        try {
+          h.observeHeaders(d);
+        } catch (e) {
+          console.error('[webRequest] observer failed', e);
+        }
+      }
+      run(l, (h) => h.headersReceived, d, cb);
+    });
   }
   list.push(handlers);
 }

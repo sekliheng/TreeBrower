@@ -26,7 +26,8 @@ import { app, dialog, shell, utilityProcess, type DownloadItem, type Session, ty
 import { existsSync, linkSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { mkdir, open, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { PARTIAL_SUFFIX, TEMP_SUFFIX, diagnose, safeFilename, uniquePath } from './download-files.ts';
+import { PARTIAL_SUFFIX, TEMP_SUFFIX, VIDEO_TEMP_SUFFIX, diagnose, safeFilename, uniquePath } from './download-files.ts';
+import { parseJobState, type StreamPlan, type VideoJobState } from './dl/video-plan.ts';
 import {
   MAX_PARTS_PER_SERVER, MIN_MULTIPART_BYTES, MIN_SPLIT_BYTES, START_PARTS, categoryOf, hasValidator, isProgram, partsValid,
   planParts, sameSite, validatorFrom, type Part,
@@ -35,7 +36,7 @@ import { TokenBucket } from './dl/throttle.ts';
 import { scheduleOpen, msToNextBoundary } from './dl/schedule.ts';
 import { markFromInternet } from './dl/quarantine.ts';
 import { addRequestHandlers } from './web-request.ts';
-import { DL_ENGINE_MODULE, DL_WORKER } from './env.ts';
+import { DL_ENGINE_MODULE, DL_WORKER, VIDEO_WORKER } from './env.ts';
 import type { DownloadJobInfo, DownloadResumeInfo, DownloadStore, StoredPart } from './db/stores.ts';
 import type {
   DownloadAction, DownloadBulkAction, DownloadDetails, DownloadPartInfo, DownloadProblem, DownloadRow, DownloadState,
@@ -201,7 +202,8 @@ export class DownloadManager {
     this.requested.set(url, { ...req, timer });
   }
 
-  private loadEngine(): typeof Engine {
+  /** The download engine bundle, loaded on first use. */
+  loadEngine(): typeof Engine {
     this.engine ??= require(DL_ENGINE_MODULE) as typeof Engine;
     return this.engine;
   }
@@ -777,7 +779,7 @@ export class DownloadManager {
       void entry.runner.start();
     } else {
       // Waiting from an earlier run: continue it as Retry would.
-      if (this.live.get(row.id) === entry && row.engine !== 'parts') this.live.delete(row.id);
+      if (this.live.get(row.id) === entry && row.engine !== 'parts' && row.engine !== 'video') this.live.delete(row.id);
       if (row.state === 'queued') row.state = 'interrupted';
       this.retry(row, entry.isPrivate, entry.forced);
       return;
@@ -881,6 +883,10 @@ export class DownloadManager {
       row.speed = l.row.state === 'progressing' ? l.runner.speed : 0;
       row.connections = l.row.state === 'progressing' ? l.runner.connections : 0;
       row.canResume = true;
+      if (l.row.engine === 'video') {
+        row.segments = l.runner.segments?.() ?? null;
+        row.total = Math.max(l.runner.total, row.received);
+      }
     }
     return row;
   }
@@ -997,6 +1003,160 @@ export class DownloadManager {
     this.host.changed();
   }
 
+  // ---------------------------------------------------------------- video downloads
+
+  /**
+   * Starts a video download that TreeBrower fetches itself (HLS or DASH). It joins the queue
+   * like any download. Returns the new row's id.
+   */
+  startVideo(o: { plan: StreamPlan; filename: string; isPrivate: boolean; tab: Tab | null; url: string }): number {
+    const { dir, fallback } = this.targetDir();
+    const path = uniquePath(dir, safeFilename(o.filename), this.takenPaths());
+    const row: DownloadRow = {
+      id: 0, url: o.url, filename: basename(path), path, state: 'queued', received: 0, total: o.plan.estimate, startTime: Date.now(),
+      canResume: true, speed: 0, problem: null, notice: fallback ? 'folder-fallback' : null, kind: 'video', engine: 'video', category: 'video',
+      speedLimit: 0, connections: 0, waiting: null, sha256: '', expectedSha256: '', shaState: 'none',
+    };
+    if (o.isPrivate) {
+      row.id = this.nextPrivateId--;
+      this.privateRows.unshift(row);
+      this.privateRowsTrim();
+    } else row.id = this.store.insert(row);
+    const entry = this.newEntry(row, o.isPrivate, null, o.tab, 'run');
+    entry.pageUrl = o.plan.pageUrl;
+    this.live.set(row.id, entry);
+    this.saveJob(entry, {
+      sourceUrl: o.url, pageUrl: o.plan.pageUrl, cookies: false, etag: '', lastModified: '', urlChain: [], job: JSON.stringify({ plan: o.plan }),
+    }, []);
+    if (!this.mayRunNow(entry)) {
+      entry.want = 'queue';
+      row.waiting = this.waitReason();
+      this.persist(entry, true);
+      this.host.changed();
+      return row.id;
+    }
+    this.startVideoRunner(entry, o.plan, null);
+    return row.id;
+  }
+
+  private videoJobOf(entry: Entry): { plan: StreamPlan; state: VideoJobState | null } | null {
+    const job = this.jobOf(entry);
+    if (!job) return null;
+    const state = parseJobState(job.info.job);
+    if (state) return { plan: state.plan, state };
+    try {
+      const plan = (JSON.parse(job.info.job) as { plan?: StreamPlan }).plan;
+      return plan && parseJobState(JSON.stringify({ plan, counts: [], done: [], phase: 'segments' })) ? { plan, state: null } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private retryVideo(row: DownloadRow, isPrivate: boolean, forced: boolean, old: Entry | null): void {
+    const entry = old ?? this.newEntry(row, isPrivate, null, null, 'run');
+    entry.forced = forced || entry.forced;
+    entry.want = 'run';
+    this.live.set(row.id, entry);
+    const job = this.videoJobOf(entry);
+    if (!job) {
+      row.state = 'interrupted';
+      row.problem = 'server';
+      row.canResume = false;
+      this.persist(entry, true);
+      this.live.delete(row.id);
+      this.host.changed();
+      return;
+    }
+    if (row.state === 'cancelled') {
+      rmSync(row.path + VIDEO_TEMP_SUFFIX, { recursive: true, force: true });
+      job.state = null;
+    }
+    entry.pageUrl = job.plan.pageUrl;
+    if (!this.mayRunNow(entry)) {
+      entry.want = 'queue';
+      row.state = 'queued';
+      row.waiting = this.waitReason();
+      this.persist(entry, true);
+      this.host.changed();
+      return;
+    }
+    this.startVideoRunner(entry, job.plan, job.state);
+  }
+
+  private startVideoRunner(entry: Entry, plan: StreamPlan, state: VideoJobState | null): void {
+    const engine = this.loadEngine();
+    const ses = this.sessions[entry.isPrivate ? 'private' : 'normal'];
+    if (!ses) return;
+    const row = entry.row;
+    const job: InstanceType<typeof engine.VideoJob> = new engine.VideoJob(
+      { session: ses, plan, state, path: row.path, bucket: entry.bucket, global: this.global },
+      {
+        progress: () => {
+          if (entry.runner !== job) return;
+          row.received = job.received;
+          row.speed = job.speed;
+          row.connections = job.connections;
+          this.persist(entry, false);
+          this.host.changed();
+        },
+        persist: (s) => {
+          if (entry.runner !== job && !this.quitting) return;
+          const cur = this.jobOf(entry);
+          if (!cur) return;
+          const info = { ...cur.info, job: JSON.stringify(s) };
+          if (entry.isPrivate) this.privateJobs.set(row.id, { info, parts: [] });
+          else this.store.setJobInfo(row.id, info);
+          row.received = job.received;
+          this.persist(entry, this.quitting);
+        },
+        restarted: () => {
+          row.notice = 'changed';
+          row.received = 0;
+          this.host.changed();
+        },
+        finished: (size) => {
+          if (entry.runner !== job) return;
+          entry.runner = null;
+          row.state = 'completed';
+          row.received = size;
+          row.total = size;
+          row.speed = 0;
+          row.connections = 0;
+          row.canResume = false;
+          row.problem = null;
+          this.persist(entry, true);
+          if (entry.isPrivate) this.privateJobs.delete(row.id);
+          if (this.live.get(row.id) === entry) this.live.delete(row.id);
+          this.mark(row.path, row.url, entry.pageUrl, entry.isPrivate);
+          this.pump();
+          this.host.changed();
+        },
+        failed: (problem) => {
+          if (entry.runner !== job) return;
+          entry.runner = null;
+          row.speed = 0;
+          row.connections = 0;
+          row.state = 'interrupted';
+          row.problem = problem;
+          row.canResume = problem === 'network' || problem === 'no-space' || problem === 'no-folder';
+          this.persist(entry, true);
+          if (problem === 'network') this.scheduleAutoRetry(entry);
+          this.pump();
+          this.host.changed();
+        },
+        remux: (inputs, out, container) => remuxVideo(inputs, out, container),
+      },
+    );
+    entry.runner = job;
+    row.engine = 'video';
+    row.state = 'progressing';
+    row.problem = null;
+    row.waiting = null;
+    entry.want = 'run';
+    void job.start();
+    this.host.changed();
+  }
+
   private cancelRunner(entry: Entry): void {
     const row = entry.row;
     const runner = entry.runner;
@@ -1010,6 +1170,7 @@ export class DownloadManager {
     if (this.live.get(row.id) === entry) this.live.delete(row.id);
     if (runner) void runner.cancel();
     rmSync(row.path + TEMP_SUFFIX, { force: true });
+    if (row.engine === 'video') void rm(row.path + VIDEO_TEMP_SUFFIX, { recursive: true, force: true });
     if (entry.isPrivate) this.privateJobs.delete(row.id);
     else this.store.clearParts(row.id);
     this.persist(entry, true);
@@ -1112,6 +1273,10 @@ export class DownloadManager {
       this.retryParts(row, isPrivate, forced, l ?? null);
       return;
     }
+    if (row.engine === 'video') {
+      this.retryVideo(row, isPrivate, forced, l ?? null);
+      return;
+    }
     const kept = row.path + PARTIAL_SUFFIX;
     try {
       if (existsSync(kept) && !existsSync(row.path)) renameSync(kept, row.path);
@@ -1212,6 +1377,7 @@ export class DownloadManager {
     if (row.state === 'completed') return;
     rmSync(row.path + PARTIAL_SUFFIX, { force: true });
     rmSync(row.path + TEMP_SUFFIX, { force: true });
+    if (row.engine === 'video') rmSync(row.path + VIDEO_TEMP_SUFFIX, { recursive: true, force: true });
   }
 
   clearList(since: number): void {
@@ -1349,6 +1515,24 @@ async function waitUntil(fn: () => boolean, ms: number): Promise<void> {
 }
 
 /** SHA-256 of a file, computed in a utility process that exits when done. */
+/** Joins a video's track files in a utility process (Mediabunny), which ends when done. */
+export function remuxVideo(inputs: { path: string; take: 'video' | 'audio' | 'both' }[], out: string, container: 'mp4' | 'webm'): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = utilityProcess.fork(VIDEO_WORKER, [], { serviceName: 'TreeBrower Video Join', stdio: 'ignore' });
+    let settled = false;
+    child.on('message', (m: { ok?: boolean; error?: string }) => {
+      settled = true;
+      if (m?.ok === true) resolve();
+      else reject(new Error(m?.error || 'join failed'));
+      child.kill();
+    });
+    child.on('exit', () => {
+      if (!settled) reject(new Error('join process ended'));
+    });
+    child.postMessage({ type: 'remux', inputs, out, container });
+  });
+}
+
 export function hashFile(path: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = utilityProcess.fork(DL_WORKER, [], { serviceName: 'TreeBrower File Check', stdio: 'ignore' });
