@@ -46,6 +46,8 @@ const state = {
   goDead: false,
   tokens: new Map(),
   rate: RATE,
+  /** The first range request waits this long before its response (a slow server). */
+  firstRangeDelayMs: 0,
   reset() {
     this.goDead = false;
     this.requests = [];
@@ -55,10 +57,17 @@ const state = {
     this.expireAfter = 2;
     this.tokens = new Map();
     this.rate = RATE;
+    this.firstRangeDelayMs = 0;
   },
 };
 
 function sendFile(req, res, v, opts = {}) {
+  if (state.firstRangeDelayMs > 0 && req.headers.range && !opts.noRange) {
+    const wait = state.firstRangeDelayMs;
+    state.firstRangeDelayMs = 0;
+    setTimeout(() => sendFile(req, res, v, opts), wait);
+    return;
+  }
   const size = opts.size || SIZE;
   const { buf } = data(v, size);
   const etag = `"file-v${v}-${size}"`;

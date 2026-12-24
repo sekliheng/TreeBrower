@@ -21,7 +21,16 @@ export interface TrialOptions {
   total: number;
   validator: Validator;
   file: string;
+  /** How long the trial measures, from the moment its response arrives. */
   ms: number;
+  /**
+   * How long to wait for the response. It can be late when the server is slow to answer
+   * or when the browser already uses all its connections to that server; that wait is not
+   * part of the measurement.
+   */
+  headerMs: number;
+  /** Called when the measurement starts (a good response arrived). */
+  onStart: () => void;
   /** Ends the trial early (the Chromium download finished, or the user acted). */
   signal: AbortSignal;
 }
@@ -49,7 +58,7 @@ export async function runTrial(o: TrialOptions): Promise<TrialResult> {
         }
         resolve();
       };
-      const timer = setTimeout(end, o.ms);
+      let timer = setTimeout(end, o.headerMs);
       o.signal.addEventListener('abort', end);
       req.setHeader('Range', `bytes=${o.start}-${o.total - 1}`);
       const ifRange = ifRangeOf(o.validator);
@@ -68,6 +77,9 @@ export async function runTrial(o: TrialOptions): Promise<TrialResult> {
           end();
           return;
         }
+        clearTimeout(timer);
+        timer = setTimeout(end, o.ms);
+        o.onStart();
         let pending = 0;
         res.on('data', (chunk: Buffer) => {
           if (done) return;

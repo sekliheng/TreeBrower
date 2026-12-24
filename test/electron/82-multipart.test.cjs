@@ -80,6 +80,22 @@ test('multi-part: a range server is downloaded in parts, the file is correct and
   w.closeTab(t);
 });
 
+test('multi-part: a server slow to answer the trial is still measured fairly', async ({ tb, dl, win, assert }) => {
+  const w = win();
+  freshDir(tb);
+  dl.state.reset();
+  // The trial's response comes after 3 s, longer than the trial measures (2 s): the wait
+  // for it is not part of the measurement.
+  dl.state.firstRangeDelayMs = 3000;
+  const t = await page(tb, w, dl, 'slow-trial');
+  const id = await start(tb, t, `${dl.base}/mp/file.bin?slow=1`);
+  assert.equal(await decided(tb, id), 'parts');
+  const row = await finished(tb, id);
+  assert.equal(row.state, 'completed');
+  assert.equal(sha(row.path), dl.data(1, dl.SIZE).sha256);
+  w.closeTab(t);
+});
+
 test('multi-part: servers without ranges or with wrong ranges stay with Chromium, and the file is correct', async ({ tb, dl, win, assert }) => {
   const w = win();
   freshDir(tb);
@@ -291,7 +307,9 @@ test('speed limits: per download (parts) and global (Chromium) are kept', async 
   freshDir(tb);
   dl.state.reset();
   const t = await page(tb, w, dl, 'limit');
-  // Per download, on a multi-part download: 2 MB/s.
+  // Per download, on a multi-part download: 2 MB/s. The server sends 2 MB/s per connection
+  // here, so the 40 MiB file is still running when it is cancelled below.
+  dl.state.rate = 2 * 1024 * 1024;
   const id = await start(tb, t, `${dl.base}/mp/file.bin?l=1`);
   assert.equal(await decided(tb, id), 'parts');
   tb.ctx.downloads.setLimit(id, 2048, false);
@@ -301,9 +319,11 @@ test('speed limits: per download (parts) and global (Chromium) are kept', async 
   await new Promise((r) => setTimeout(r, 6000));
   const rate = (rowOf(tb, id).received - r0) / ((Date.now() - t0) / 1000);
   assert.ok(rate < 2048 * 1024 * 1.35, `limited to about 2 MB/s: ${(rate / 1048576).toFixed(2)} MB/s`);
+  const before = { ...rowOf(tb, id) };
   tb.ctx.downloads.action(id, 'cancel', false);
-  await tb.waitFor(() => rowOf(tb, id).state === 'cancelled', 5000);
+  await tb.waitFor(() => rowOf(tb, id).state === 'cancelled', 5000).catch(() => assert.fail(`not cancelled: before ${before.state} ${before.received}/${before.total}, now ${rowOf(tb, id).state} ${rowOf(tb, id).received}`));
   assert.equal(fs.existsSync(rowOf(tb, id).path + '.tbdownload'), false, 'cancel deletes the temporary file');
+  dl.state.rate = 4 * 1024 * 1024;
   // Global, on a Chromium download (a server without ranges), measured over 12 seconds from
   // the start. Chromium has no limit of its own: it is paused while over budget, and what
   // the system buffered meanwhile (several MB on this machine) arrives at once on resume.

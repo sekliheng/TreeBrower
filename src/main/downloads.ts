@@ -53,6 +53,8 @@ const PENDING_MS = 30_000;
 /** Chromium alone first, then Chromium with one range request: how long each is measured. */
 const TRIAL_WAIT_MS = 1500;
 const TRIAL_MS = 2000;
+/** How long the trial waits for its response before giving up (not part of the measurement). */
+const TRIAL_HEADER_MS = 10_000;
 /** The trial must be at least this much faster than Chromium alone. */
 const TRIAL_GAIN = 1.2;
 /** A download that stopped on a network problem is tried again after these waits. */
@@ -478,8 +480,8 @@ export class DownloadManager {
       entry.decision = 'finished-first';
       return;
     }
-    const r1 = item.getReceivedBytes();
-    const t1 = performance.now();
+    let r1 = item.getReceivedBytes();
+    let t1 = performance.now();
     const alone = ((r1 - r0) / (t1 - t0)) * 1000;
     const total = item.getTotalBytes();
     const chain = item.getURLChain();
@@ -502,7 +504,12 @@ export class DownloadManager {
     const validator = validatorFrom(item.getETag(), item.getLastModifiedTime());
     const ses = this.sessions[entry.isPrivate ? 'private' : 'normal']!;
     try {
-      const res = await engine.runTrial({ session: ses, url, pageUrl: entry.pageUrl, cookies, start, total, validator, file, ms: TRIAL_MS, signal });
+      // Both downloads are measured together from the moment the trial's data starts.
+      const onStart = () => {
+        r1 = item.getReceivedBytes();
+        t1 = performance.now();
+      };
+      const res = await engine.runTrial({ session: ses, url, pageUrl: entry.pageUrl, cookies, start, total, validator, file, ms: TRIAL_MS, headerMs: TRIAL_HEADER_MS, onStart, signal });
       const t2 = performance.now();
       const together = ((item.getReceivedBytes() - r1 + res.bytes) / (t2 - t1)) * 1000;
       const stillRunning = !signal.aborted && entry.item === item && item.getState() === 'progressing' && entry.want === 'run';
