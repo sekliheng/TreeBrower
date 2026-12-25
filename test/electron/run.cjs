@@ -21,7 +21,9 @@ process.env.TB_QUIT_ON_CLOSE = '0';
 // Ad blocker tests: test sites and real ad hosts resolve to a local server on this port,
 // filter list updates come from it, and no update runs on its own during the tests.
 const adserver = require('./adserver.cjs');
-const AD_PORT = 20000 + Math.floor(Math.random() * 40000);
+// Below 45000: Windows reserves blocks of ports (Hyper-V, WinNAT) out of its dynamic range
+// (49152 and up), and listening on one of them fails with EACCES.
+const AD_PORT = 20000 + Math.floor(Math.random() * 25000);
 // evil.example.test also goes to the local server, so a download redirected there by mistake
 // would really be fetched (the update tests check that it never is).
 // Every other host fails to resolve: no test reaches the internet.

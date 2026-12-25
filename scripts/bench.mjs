@@ -212,8 +212,8 @@ if (want('torrent')) {
   const ts = createRequire(import.meta.url)('../test/electron/torrentserver.cjs');
   const { createHash } = await import('node:crypto');
   const { mkdirSync } = await import('node:fs');
-  const port = 20000 + Math.floor(Math.random() * 40000);
-  const srv = await ts.start(port, 3);
+  // The system picks the port: a random one can fall in a block Windows reserves (EACCES).
+  const srv = await ts.start(0, 3);
   // A little slower than the loopback allows, so all three are active together for a while.
   ts.state.blockDelayMs = 4;
   const dir = mkdtempSync(join(tmpdir(), 'tb-bench-torrents-'));

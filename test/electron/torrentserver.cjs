@@ -250,10 +250,13 @@ async function start(port, seederCount = 2) {
     res.setHeader('content-type', 'text/plain');
     res.end(benc({ interval: 5, 'min interval': 2, complete: seeders.length, incomplete: 0, peers }));
   });
+  // Port 0: the system picks a free one (on Windows, outside the blocks it reserves).
   await new Promise((r) => tracker.listen(port, '127.0.0.1', r));
+  const at = tracker.address().port;
   return {
-    announce: `http://127.0.0.1:${port}/announce`,
-    base: `http://127.0.0.1:${port}`,
+    port: at,
+    announce: `http://127.0.0.1:${at}/announce`,
+    base: `http://127.0.0.1:${at}`,
     close() {
       tracker.close();
       for (const s of seeders) s.close();
