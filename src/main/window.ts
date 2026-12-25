@@ -985,6 +985,12 @@ export class BrowserWindowCtl {
         else this.leaveWhenEntered = true;
       }
       this.enteredFullscreenForHtml = false;
+      this.layout();
+      // The window is not fullscreen (still animating in, or macOS never took it in, as for a
+      // window that is not active): no window event will tell the page it has left, so it is
+      // told now. If the window does arrive and leave, leaving tells it again.
+      if (!this.windowFullscreen) this.nudgeOutOfFullscreen(tab);
+      return;
     }
     this.layout();
   }
@@ -1000,11 +1006,15 @@ export class BrowserWindowCtl {
    * A nudge that comes too soon after the animation is sometimes not acted on, so the page is
    * asked a moment later whether it still thinks it is fullscreen, and nudged again if so.
    */
-  private finishHtmlFullscreenExit(left: Tab | null = this.leftHtmlFullscreen, tries = 3): void {
-    if (left === this.leftHtmlFullscreen) this.leftHtmlFullscreen = null;
-    const t = left;
-    const view = t?.view;
-    if (!t || !view || view.webContents.isDestroyed()) return;
+  private finishHtmlFullscreenExit(): void {
+    const t = this.leftHtmlFullscreen;
+    this.leftHtmlFullscreen = null;
+    if (t) this.nudgeOutOfFullscreen(t);
+  }
+
+  private nudgeOutOfFullscreen(t: Tab, tries = 3): void {
+    const view = t.view;
+    if (!view || view.webContents.isDestroyed()) return;
     const b = view.getBounds();
     if (b.width < 2) return;
     view.setBounds({ ...b, width: b.width - 1 });
@@ -1016,7 +1026,7 @@ export class BrowserWindowCtl {
       view.webContents
         .executeJavaScriptInIsolatedWorld(1001, [{ code: '!!document.fullscreenElement' }])
         .then((still: unknown) => {
-          if (still === true && this.htmlFullscreenTab !== t) this.finishHtmlFullscreenExit(t, tries - 1);
+          if (still === true && this.htmlFullscreenTab !== t) this.nudgeOutOfFullscreen(t, tries - 1);
         })
         .catch(() => {});
     }, 300);

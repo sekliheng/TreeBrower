@@ -129,7 +129,7 @@ test('fullscreen: a page that leaves fullscreen by itself really leaves it, and 
     }
     // The page's own exit button: its promise settles and the page leaves fullscreen.
     await js("(() => { window.__ex = 'pending'; document.exitFullscreen().then(() => { window.__ex = 'ok'; }, (e) => { window.__ex = String(e); }); return true; })()");
-    await tb.waitFor(() => js("window.__ex === 'ok' && !document.fullscreenElement"), 8000).catch(() => assert.fail(`${what}: the page is still fullscreen`));
+    await tb.waitFor(() => js("window.__ex === 'ok' && !document.fullscreenElement"), 8000).catch(async () => assert.fail(`${what}: the page is still fullscreen (window fullscreen: ${w.win.isFullScreen()}, focused: ${w.win.isFocused()}, visible: ${w.win.isVisible()}; page: ${await js("JSON.stringify({ ex: window.__ex, el: !!document.fullscreenElement, w: innerWidth, h: innerHeight })")})`));
     await tb.waitFor(() => !w.win.isFullScreen(), 8000).catch(() => assert.fail(`${what}: the window is still fullscreen`));
     await sleep(1000);
     assert.equal(w.win.isFullScreen(), false, `${what}: the window stays out of fullscreen`);
