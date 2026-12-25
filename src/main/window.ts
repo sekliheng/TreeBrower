@@ -996,16 +996,30 @@ export class BrowserWindowCtl {
    * the page kept its fullscreen layout and its exitFullscreen() never finished. Any change
    * of the view's size makes Chromium send the page its current state; both changes happen
    * in one task, so nothing is drawn in between.
+   *
+   * A nudge that comes too soon after the animation is sometimes not acted on, so the page is
+   * asked a moment later whether it still thinks it is fullscreen, and nudged again if so.
    */
-  private finishHtmlFullscreenExit(): void {
-    const t = this.leftHtmlFullscreen;
-    this.leftHtmlFullscreen = null;
+  private finishHtmlFullscreenExit(left: Tab | null = this.leftHtmlFullscreen, tries = 3): void {
+    if (left === this.leftHtmlFullscreen) this.leftHtmlFullscreen = null;
+    const t = left;
     const view = t?.view;
-    if (!view || view.webContents.isDestroyed()) return;
+    if (!t || !view || view.webContents.isDestroyed()) return;
     const b = view.getBounds();
     if (b.width < 2) return;
     view.setBounds({ ...b, width: b.width - 1 });
     view.setBounds(b);
+    if (tries <= 1) return;
+    setTimeout(() => {
+      // Gone, or fullscreen again on purpose: nothing to finish.
+      if (this.isClosed || t.isDestroyed || t.view !== view || view.webContents.isDestroyed() || this.htmlFullscreenTab === t) return;
+      view.webContents
+        .executeJavaScriptInIsolatedWorld(1001, [{ code: '!!document.fullscreenElement' }])
+        .then((still: unknown) => {
+          if (still === true && this.htmlFullscreenTab !== t) this.finishHtmlFullscreenExit(t, tries - 1);
+        })
+        .catch(() => {});
+    }, 300);
   }
 
   exitHtmlFullscreen(): boolean {
