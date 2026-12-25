@@ -260,6 +260,9 @@ test('multi-part: pause, resume, and a crash keep exact progress (resumes where 
   await tb.waitFor(() => (rowOf(tb, id)?.received ?? 0) > 12 * 1024 * 1024, 30000);
   tb.ctx.downloads.action(id, 'pause', false);
   await tb.waitFor(() => rowOf(tb, id).state === 'paused' && rowOf(tb, id).connections === 0, 5000);
+  // A disk write already under way when the pause came finishes a moment later and counts
+  // its bytes (they arrived before the pause); then nothing more may arrive.
+  await sleep(300);
   const pausedAt = rowOf(tb, id).received;
   await sleep(500);
   assert.equal(rowOf(tb, id).received, pausedAt, 'nothing arrives while paused');

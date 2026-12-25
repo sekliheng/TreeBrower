@@ -103,7 +103,9 @@ test('downloads page: list, categories, search, sort, details and SHA-256 check'
   // Sorting by name puts a.bin before small.bin.
   const id2 = await start(tb, site, `${dl.base}/mp/small.bin?name=a`);
   await tb.waitFor(() => rowOf(tb, id2)?.state === 'completed', 30000);
-  await tb.waitFor(async () => (await text(p, '.dl .name')).split('\n').length === 2, 5000);
+  await tb.waitFor(async () => (await text(p, '.dl .name')).split('\n').length === 2, 5000).catch(async (e) => {
+    throw new Error(`${e.message}; active tab is the page: ${w.active === p}, window visible: ${w.isVisible()}, minimized: ${w.win.isMinimized()}, page: ${await js(p, "document.visibilityState + ' ' + JSON.stringify(document.querySelector('.dl .name') ? [...document.querySelectorAll('.dl .name')].map((x) => x.textContent) : [])")}, main: ${JSON.stringify(tb.ctx.downloads.list(false).map((r) => [r.filename, r.state]))}`);
+  });
   await js(p, "(() => { const s = document.querySelector('select[aria-label=Sort]'); s.value = 'old'; s.dispatchEvent(new Event('change')); })()");
   await tb.waitFor(async () => (await text(p, '.dl .name')).split('\n')[0] === rowOf(tb, id).filename, 3000);
   await js(p, "(() => { const s = document.querySelector('select[aria-label=Sort]'); s.value = 'new'; s.dispatchEvent(new Event('change')); })()");
@@ -118,6 +120,8 @@ test('downloads page: running counts, parts in details, per-download and global 
   freshDir(tb);
   tb.ctx.downloads.clearList(0);
   dl.state.reset();
+  // Slow enough that the download is still running when its own limit is set below.
+  dl.state.rate = 512 * 1024;
   const p = await downloadsPage(tb, w);
   const site = await openLoaded(tb, w, `${dl.base}/mp/page?ok`, false);
 
@@ -144,6 +148,7 @@ test('downloads page: running counts, parts in details, per-download and global 
   await tb.waitFor(async () => (await js(p, "document.querySelectorAll('.part-list li').length")) >= 4, 5000);
   assert.ok((await text(p, 'dialog .facts')).includes('in several parts'));
   // Its own speed limit.
+  assert.equal(rowOf(tb, id).state, 'progressing', 'the download is still running');
   await js(p, "(() => { const s = document.querySelector('select[aria-label=\"Speed limit for this download\"]'); s.value = '1024'; s.dispatchEvent(new Event('change')); })()");
   await tb.waitFor(() => rowOf(tb, id).speedLimit === 1024 * 1024, 3000);
   await js(p, "document.querySelector('dialog.details').close()");

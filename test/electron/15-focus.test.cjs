@@ -200,40 +200,53 @@ focusTest('typing in the new tab page and in website fields while another tab lo
 focusTest('letters typed right after a tab switch are kept when the switch message arrives late', async ({ tb, win, sleep, assert }) => {
   const w = win();
   const hide = await shown(w, sleep);
+  // A real switch whose messages to the UI are held back, as a slow machine delivers them
+  // late. Faking the messages instead lets the UI and the main process disagree about
+  // which tab is active, and the next real state update undoes the fake.
+  const uwc = w.ui.webContents;
+  let held = null;
+  const hold = () => {
+    held = [];
+    uwc.send = (ch, ...args) => held.push([ch, args]);
+  };
+  const release = () => {
+    delete uwc.send;
+    const h = held;
+    held = null;
+    for (const [ch, args] of h) uwc.send(ch, ...args);
+  };
   try {
+    const first = w.active;
     const other = w.openInNewTab('treebrower://newtab/', false);
+    await tb.waitFor(() => other.wc && !other.loading, 5000);
     // The address bar has the old tab's text, selected, as after the user typed into it.
     w.focusOmnibox(true);
     await sleep(100);
     await ui(w, "(() => { const a = document.getElementById('address'); a.value = 'old text'; a.select(); return 1; })()");
     // The switch happens now; the letters come after it, but the UI reads them before the
-    // message about the switch (as on a slow machine).
-    // The clock the app stamps a switch with (see switchedAt in window.ts).
-    const now = () => Date.now();
-    // How far apart the two processes' performance.timeOrigin clocks are, the clock the app
-    // used before: shown so a run on a machine where they disagree says so.
-    const uiOrigin = await ui(w, 'performance.timeOrigin + performance.now()');
-    console.log(`# UI and main timeOrigin clocks differ by ${(uiOrigin - (performance.timeOrigin + performance.now())).toFixed(1)} ms`);
-    const at = now();
+    // messages about the switch.
+    hold();
+    w.setActive(other);
     await sleep(20);
     assert.equal(await typeKeys('new', sleep, 4), 0);
-    await sleep(150);
-    w.ui.webContents.send('ui:focus-omnibox', { tabId: other.id, byUser: false, at });
-    await sleep(150);
+    await tb.waitFor(async () => (await addressValue(w)) === 'new', 3000);
+    await sleep(100);
+    assert.ok(held.length > 0, 'the switch sent messages to the UI');
+    release();
+    await sleep(200);
     assert.equal(await addressValue(w), 'new', 'the letters typed after the switch stay; the old text goes');
     assert.equal(await addressFocused(w), true);
-    // Letters typed before the switch do not carry over.
+    // Letters typed before a switch do not carry over to the tab switched to.
     await ui(w, "(() => { const a = document.getElementById('address'); a.value = ''; return 1; })()");
     assert.equal(await typeKeys('xyz', sleep, 4), 0);
-    // The UI has the letters before the switch is stamped (a busy UI can read an IPC message
-    // before input events sent earlier, and then the letters really did come after it).
     await tb.waitFor(async () => (await addressValue(w)) === 'xyz', 3000);
     await sleep(50);
-    w.ui.webContents.send('ui:focus-omnibox', { tabId: w.active.id, byUser: false, at: now() });
-    await sleep(150);
-    assert.equal(await addressValue(w), '', 'typed before the switch: not carried');
+    w.setActive(first);
+    await sleep(200);
+    assert.ok(!(await addressValue(w)).includes('xyz'), 'typed before the switch: not carried');
     w.closeTab(other);
   } finally {
+    if (held) release();
     hide();
   }
 });
